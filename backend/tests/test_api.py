@@ -317,6 +317,36 @@ def test_experiment_metrics_cases_outliers_and_compare(api, environment):
     assert compare["summary"]["EXP-U-025"]["dice"]["ci95_low"] is None  # not computed here, never invented
 
 
+def test_compare_needs_the_same_reference_mask_kind_and_geometry_policy(api):
+    """Comparable-run gate (spec 08 section 7): besides population, split, metric version and variant, the two runs
+    must score against the same kind of reference mask and use the same geometry policy; the verdict says which."""
+    url = f"{B}/experiments/compare?ids=EXP-U-025,EXP-U-050"
+    loaded = api.app.state.backend.metrics.package_metrics(api.app.state.backend.experiments.experiments["EXP-U-050"])
+    # The two values come from the metric files the ML wrote.
+    assert loaded.reference_mask_kind == "GROUND_TRUTH" and loaded.geometry_policy == synthetic.GEOMETRY_POLICY
+
+    verdict = api.call("GET", url, "experiment_compare", 200).json()  # happy path: both files agree
+    assert verdict["comparable"] is True and verdict["compatibility_reason"] is None
+    assert verdict["common_evaluation_population"] and set(verdict["summary"]) == {"EXP-U-025", "EXP-U-050"}
+
+    loaded.reference_mask_kind = "REVIEWED"  # one run scored a reviewed mask, the other the ground truth
+    verdict = api.call("GET", url, "experiment_compare", 200).json()
+    assert verdict["comparable"] is False and verdict["compatibility_reason"] == "not same reference mask kind"
+
+    loaded.reference_mask_kind = "GROUND_TRUTH"
+    loaded.geometry_policy = "physical units (mm); spacing from the header"  # another geometry policy
+    verdict = api.call("GET", url, "experiment_compare", 200).json()
+    assert verdict["comparable"] is False and verdict["compatibility_reason"] == "not same geometry policy"
+
+    loaded.geometry_policy = None  # a file that does not say cannot be shown to agree
+    verdict = api.call("GET", url, "experiment_compare", 200).json()
+    assert verdict["comparable"] is False and verdict["compatibility_reason"] == "not same geometry policy"
+
+    loaded.reference_mask_kind = "REVIEWED"  # both wrong: both are named, in the order of the checks
+    verdict = api.call("GET", url, "experiment_compare", 200).json()
+    assert verdict["compatibility_reason"] == "not same reference mask kind; not same geometry policy"
+
+
 def test_withheld_case_wins_over_a_recorded_failure_or_nothing(api):
     """QA-075 N-7: the INT-12 row is WITHHELD whatever the ML recorded for it (a value, a failure, no record)."""
     loaded = api.app.state.backend.metrics.package_metrics(api.app.state.backend.experiments.experiments["EXP-U-025"])
