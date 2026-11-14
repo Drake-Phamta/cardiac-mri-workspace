@@ -84,7 +84,7 @@ test('FL4 Export PDF prints the findings shown; without expo-print in the build 
   assert.equal(off.ctl.getState().pdfAvailable, false);
   let s = await off.ctl.exportPdf();
   assert.equal(s.notice.kind, 'refused');
-  assert.match(s.notice.text, /not in this app build yet/);
+  assert.equal(s.notice.text, 'PDF export is not available in this version of the app.');
 
   const printed = [];
   const printer = { available: true, print: async (html) => { printed.push(html); return { ok: true }; } };
@@ -96,7 +96,7 @@ test('FL4 Export PDF prints the findings shown; without expo-print in the build 
   assert.match(printed[0], /Open, every type · 2 finding\(s\) · made 2026-11-15 09:30 UTC/);
   assert.ok(!printed[0].includes('second'), 'only what the filters show');
   assert.equal(s.notice.kind, 'exported');
-  assert.match(s.notice.text, /^2 finding\(s\) sent to the print dialog: choose "Save as PDF"/);
+  assert.equal(s.notice.text, '2 findings sent to the print dialog. Choose "Save as PDF" to keep a file.');
   assert.equal(s.busy, null);
 
   const failing = screen({ printer: { available: true, print: async () => ({ ok: false, message: 'Printing did not complete' }) } });

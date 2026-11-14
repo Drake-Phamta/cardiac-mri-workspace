@@ -217,7 +217,8 @@ test('RS8 save: a new version with its source identity, the review CORRECTED, sa
   assert.equal(s.review.latestVersion.reviewed_mask_id, s.notice.reviewedMaskId);
   assert.equal(s.notice.sourceMaskId, RUN.raw_prediction_artifact_id);
   assert.equal(s.notice.sourceMaskKind, 'RAW_PREDICTION');
-  assert.match(s.notice.text, new RegExp(`${s.notice.reviewedMaskId}.*RAW prediction ${RUN.raw_prediction_artifact_id} \\(RAW_PREDICTION\\)`));
+  // the notice says it in words; the ids stay in the notice's fields, for the Details sheet
+  assert.equal(s.notice.text, 'Correction saved. The review is now Corrected.');
   // an edit after the save (outside the blob, so it changes pixels) is
   // UNSAVED on top of the saved layer
   ctl.touch.grant([at(450, 300)]);
@@ -354,7 +355,7 @@ test('RS14 with unsaved slices canLeave is false, so the screen registers the sh
   ctl.touch.release();
   let s = ctl.getState();
   assert.equal(s.canLeave, false);
-  assert.match(s.leaveBlockedReason, /[Ss]lice 44/);
+  assert.match(s.leaveBlockedReason, /^Slice 45 has unsaved edits/, 'slice 44 (z) is slice 45 for a person');
   ctl.undo();
   assert.equal(ctl.getState().canLeave, true, 'undone back to the source: nothing to lose');
   ctl.redo();
@@ -714,7 +715,8 @@ test('RS22 Refresh over a newer latest version refuses to drop unsaved edits; Ca
   let s = await ctl.refresh();
   assert.equal(s.notice.kind, 'refused');
   assert.equal(s.notice.code, 'BASE_VERSION_MISMATCH');
-  assert.ok(s.notice.text.includes(rv.A) && s.notice.text.includes(rv.B), `the refusal names both versions: ${s.notice.text}`);
+  assert.match(s.notice.text, /^Another reviewer saved a newer version/);
+  assert.ok(!s.notice.text.includes(rv.A) && !s.notice.text.includes(rv.B), 'the refusal is in words, with no version ids');
   assert.equal(s.review.latestVersion.reviewed_mask_id, rv.B, 'the review itself was reloaded');
   assert.equal(s.brush.baseId, rv.A, 'the session still continues from A');
   assert.deepEqual(s.brush.unsavedSlices, [44], 'the unsaved slice is still there');

@@ -182,7 +182,7 @@ test('RU8 the timeline is read only while open, again after each write, and read
   let s = await ctl.provideHistory(1, await runtime.client.call('review_history_list', { review_id: want.reviewId }));
   assert.equal(s.wants.history, null, 'read once for this revision');
   assert.deepEqual(s.history.lines.map((l) => l.what), [
-    'Saved correction REVIEWED_MASK_0043_R1, slice 44', 'Flagged (was not reviewed)', 'Review opened']);
+    'Saved correction, slice 45', 'Flagged (was not reviewed)', 'Review opened']);
   ctl.startFlag();
   ctl.setFlagReason('Boundary misses the wall.');
   s = await ctl.submitFlag();

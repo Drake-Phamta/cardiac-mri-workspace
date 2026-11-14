@@ -352,8 +352,8 @@ export function createReviewCorrection(client) {
     const wantBase = current.baseVersion ? current.baseVersion.reviewed_mask_id : null;
     if ((session.baseId ?? null) !== wantBase) {
       return reject('BASE_VERSION_MISMATCH', wantBase
-        ? `The latest version is ${wantBase}; this session continues from ${session.baseId ?? 'the source prediction'}. Reload the review before saving.`
-        : `This session continues from ${session.baseId}, which is not a version of this review.`);
+        ? 'Another reviewer saved a newer version, and these edits continue from an older one. Cancel the edits, then Refresh, before saving.'
+        : 'These edits continue from a version that is not part of this review. Cancel the edits, then Refresh, before saving.');
     }
     if (src.synthetic && client.transportKind !== 'fixture') {
       return reject('SYNTHETIC_SOURCE', 'A synthetic stand-in mask is never sent to a backend.');

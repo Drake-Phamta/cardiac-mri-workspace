@@ -6,6 +6,7 @@ import { PREDICTION_VARIANT } from '../../lib/caseMode.mjs';
 import { STATE, loading, fatalInvalid } from '../../api/states.mjs';
 import { checkNote } from './notes.mjs';
 import { formatUtc } from './history.mjs';
+import { sliceNumber } from './format.mjs';
 
 export const FINDING_TYPE = Object.freeze({
   UNDER_SEGMENTATION: 'UNDER_SEGMENTATION',
@@ -351,10 +352,35 @@ export const STATUS_LABEL = Object.freeze({ OPEN: 'Open', RESOLVED: 'Resolved' }
 
 export const typeLabel = (type) => (type ? TYPE_LABEL[type] || type : 'type not recorded');
 
+// Where a finding is, as a row says it: "CASE_0061 · Slice 45". No run, no ids beyond the case.
+export function whereLine(f) {
+  const parts = [];
+  if (f.caseId) parts.push(f.caseId);
+  if (Number.isInteger(f.sliceIndex)) parts.push(`Slice ${sliceNumber(f.sliceIndex)}`);
+  return parts.length ? parts.join(' · ') : 'No case recorded';
+}
+
+// Everything the finding holds, in full, for the Details sheet and nothing else: every id, the slice both as a
+// person counts it and as the API does, the region, the revision.
+export function detailLines(f) {
+  const lines = [`Finding ${f.findingId ?? 'not saved'}`];
+  if (f.caseId) lines.push(`Case ${f.caseId}`);
+  if (Number.isInteger(f.sliceIndex)) lines.push(`Slice ${sliceNumber(f.sliceIndex)} (z = ${f.sliceIndex})`);
+  if (f.runId) lines.push(`Run ${f.runId}`);
+  if (f.variant) lines.push(`Prediction ${f.variant}`);
+  if (f.experimentId) lines.push(`Experiment ${f.experimentId}`);
+  if (f.region && f.region.kind === 'POINT') lines.push(`Region: point at x ${f.region.x}, y ${f.region.y}`);
+  if (f.region && f.region.kind === 'BOX') lines.push(`Region: box x ${f.region.x0}-${f.region.x1}, y ${f.region.y0}-${f.region.y1}`);
+  if (f.studyId) lines.push(`Study ${f.studyId}`);
+  if (Number.isInteger(f.revision)) lines.push(`Revision ${f.revision}`);
+  return Object.freeze(lines);
+}
+
+// The evidence column of the PDF report: the same words as the Details sheet, on one line.
 export function evidenceLine(f) {
   const parts = [];
   if (f.caseId) parts.push(f.caseId);
-  if (Number.isInteger(f.sliceIndex)) parts.push(`slice ${f.sliceIndex}`);
+  if (Number.isInteger(f.sliceIndex)) parts.push(`slice ${sliceNumber(f.sliceIndex)}`);
   if (f.runId) parts.push(`run ${f.runId}`);
   if (f.variant) parts.push(f.variant);
   if (f.experimentId) parts.push(`exp ${f.experimentId}`);
@@ -510,7 +536,7 @@ export function createFindingsScreen({ runtime, params = {}, printer = null }) {
     if (s.rejection) {
       notice = Object.freeze({ kind: 'refused', text: s.rejection.reason, problems: s.rejection.problems });
     } else if (s.view.state === STATE.SUCCESS) {
-      notice = Object.freeze({ kind: 'created', text: `Finding ${s.lastCreated.finding.findingId} created (${s.lastCreated.finding.status}).` });
+      notice = Object.freeze({ kind: 'created', text: 'Finding created.' });
       form = blankForm();
     } else {
       notice = null;
@@ -529,7 +555,7 @@ export function createFindingsScreen({ runtime, params = {}, printer = null }) {
     busy = null;
     actionView = null;
     if (s.rejection) notice = Object.freeze({ kind: 'refused', text: s.rejection.reason });
-    else if (s.view.state === STATE.SUCCESS) notice = Object.freeze({ kind: 'status', text: `Finding ${findingId} is now ${status}.` });
+    else if (s.view.state === STATE.SUCCESS) notice = Object.freeze({ kind: 'status', text: status === 'RESOLVED' ? 'Finding resolved.' : 'Finding reopened.' });
     else { notice = null; actionView = s.view; } // STALE_MISMATCH -> Refresh reloads the list
     emit();
     return getState();
@@ -539,7 +565,7 @@ export function createFindingsScreen({ runtime, params = {}, printer = null }) {
   async function exportPdf(generatedAt = new Date().toISOString()) {
     if (busy) return getState();
     if (!(printer && printer.available)) {
-      notice = Object.freeze({ kind: 'refused', text: 'PDF export is not in this app build yet (it needs the next APK).' });
+      notice = Object.freeze({ kind: 'refused', text: 'PDF export is not available in this version of the app.' });
       emit();
       return getState();
     }
@@ -550,7 +576,7 @@ export function createFindingsScreen({ runtime, params = {}, printer = null }) {
     const r = await printer.print(html);
     busy = null;
     notice = r.ok
-      ? Object.freeze({ kind: 'exported', text: `${entries.length} finding(s) sent to the print dialog: choose "Save as PDF" to keep a file.` })
+      ? Object.freeze({ kind: 'exported', text: `${entries.length} ${entries.length === 1 ? 'finding' : 'findings'} sent to the print dialog. Choose "Save as PDF" to keep a file.` })
       : Object.freeze({ kind: 'refused', text: `PDF export did not finish: ${r.message || 'the print dialog was closed'}.` });
     emit();
     return getState();

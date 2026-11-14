@@ -10,6 +10,7 @@ import { outlinePath } from './outline.mjs';
 import { checkNote } from './notes.mjs';
 import { timelineLines } from './history.mjs';
 import { PREDICTION_VARIANT } from '../../lib/caseMode.mjs';
+import { sliceNumber, statusWord } from './format.mjs';
 import {
   createBrushSession, diffRuns, brushRing, brushSizePx, SOURCE_KIND_FOR_VARIANT, TOOL, MASK_STATE, END_RELEASE,
   END_SECOND_FINGER, END_TERMINATED,
@@ -351,7 +352,7 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     busy = null;
     notice = r.rejection
       ? Object.freeze({ kind: 'refused', code: r.rejection.code, text: r.rejection.reason })
-      : r.view.state === STATE.SUCCESS ? Object.freeze({ kind: 'status', text: `Review is now ${r.status}.` }) : null;
+      : r.view.state === STATE.SUCCESS ? Object.freeze({ kind: 'status', text: `Review marked ${statusWord(r.status)}.` }) : null;
     // A flag that went through closes the reason box; a refused one keeps the text so nothing typed is lost.
     if (to === REVIEW_STATUS.FLAGGED && !r.rejection && r.view.state === STATE.SUCCESS) flagDraft = null;
     emit();
@@ -407,9 +408,8 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
       const c = r.lastCommit;
       notice = Object.freeze({
         kind: 'saved',
-        // Name the new version and the prediction it corrects.
-        text: `Saved as a new version ${c.reviewed_mask_id} (revision ${c.revision}) of the ${target.variant} prediction `
-          + `${c.source_mask_id} (${c.source_mask_kind}). Review is ${r.status}.`,
+        // In words; the new version, its revision and the prediction it corrects are in the Details sheet.
+        text: `Correction saved. The review is now ${statusWord(r.status)}.`,
         reviewedMaskId: c.reviewed_mask_id, checksum: c.checksum, sourceMaskId: c.source_mask_id, sourceMaskKind: c.source_mask_kind,
       });
     } else {
@@ -438,8 +438,8 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
         if (unsavedNow()) {
           notice = Object.freeze({
             kind: 'refused', code: 'BASE_VERSION_MISMATCH',
-            text: `The review's latest version is ${wantBase ?? 'the original prediction'}; your edits continue from `
-              + `${session.baseId ?? 'the original prediction'}. Cancel the edits, then Refresh again to continue from the latest version.`,
+            text: 'Another reviewer saved a newer version, and your edits continue from an older one. '
+              + 'Cancel the edits, then Refresh to continue from the newest version.',
           });
         } else {
           rebuild();
@@ -553,7 +553,7 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
       // The navigator unmounts a covered screen, so the screen sets a leave guard while this is false.
       canLeave: !(brush && brush.unsavedSlices.length > 0),
       leaveBlockedReason: brush && brush.unsavedSlices.length > 0
-        ? `Slice ${brush.unsavedSlices.join(', ')} has unsaved edits; leaving this screen discards them.`
+        ? `Slice ${brush.unsavedSlices.map(sliceNumber).join(', ')} has unsaved edits; leaving this screen discards them.`
         : null,
     });
   }
@@ -592,7 +592,7 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     redo: () => act(() => { session.redo(); }),
     reset: () => act(() => {
       session.reset();
-      notice = Object.freeze({ kind: 'info', text: 'Back to the original prediction; history cleared.' });
+      notice = Object.freeze({ kind: 'info', text: 'Back to the original prediction.' });
     }),
     cancel: () => act(() => {
       session.cancel();
