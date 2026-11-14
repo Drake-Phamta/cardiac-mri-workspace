@@ -478,9 +478,23 @@ def _working_body(source, revision, z, mask, encoding="BITPACK_BASE64", geometry
             "mask_payload": {"encoding": encoding, "data": data}}
 
 
+def _evidence_files_sha256(environment, case_id="CASE_9001", run_id="RUN_9001"):
+    """sha256 of every file the review must never change (TC-REL-001): the case's MRI and ground truth, as the
+    package holds them and as the data cache serves them, and the run's raw prediction."""
+    manifest = json.loads(environment["dataset_manifest"].read_text(encoding="utf-8"))
+    case = next(item for item in manifest["cases"] if item["case_id"] == case_id)
+    files = [environment["package"] / case["mri"]["path_relative"], environment["package"] / case["mask"]["path_relative"]]
+    files += sorted((environment["cache"] / "cases" / case_id).glob("mri/*.png"))
+    files += sorted((environment["cache"] / "cases" / case_id).glob("gt/*.png"))
+    files.append(environment["accepted"]["prediction_files"][run_id])
+    return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+
+
 def test_correction_creates_immutable_versions_and_never_touches_the_source(api, environment):
     source_file = environment["accepted"]["prediction_files"]["RUN_9001"]
-    source_sha_before = hashlib.sha256(source_file.read_bytes()).hexdigest()
+    evidence_before = _evidence_files_sha256(environment)
+    # not vacuous: the package files, one cache PNG per slice for each of MRI and ground truth, and the prediction
+    assert len(evidence_before) == 2 + 2 * synthetic.NZ + 1
     review = _new_review(api).json()
     rid, source = review["review_id"], "ART_RUN_9001_RAW"
     url = f"{B}/reviews/{rid}/working-mask/slices/2"
@@ -541,7 +555,12 @@ def test_correction_creates_immutable_versions_and_never_touches_the_source(api,
                 "UPDATE reviewed_mask_slices SET png = x''", "DELETE FROM review_history"):
         with pytest.raises(sqlite3.IntegrityError, match="IMMUTABLE_ARTIFACT"):
             storage.raw_execute(sql)
-    assert hashlib.sha256(source_file.read_bytes()).hexdigest() == source_sha_before  # the raw prediction is untouched
+    for z in (0, 2):  # ordinary use of the same case during the review: the MRI and the ground truth are read
+        api.call("GET", f"{B}/cases/CASE_9001/slices/{z}/mri", "mri_slice_get", 200)
+        api.call("GET", f"{B}/cases/CASE_9001/slices/{z}/ground-truth", "ground_truth_slice_get", 200)
+    # TC-REL-001: MRI, ground truth and the raw prediction are byte for byte what they were before the review
+    assert _evidence_files_sha256(environment) == evidence_before
+    assert source_file.exists()
     raw_again = api.call("GET", f"{B}/analysis-runs/RUN_9001/slices/2/prediction?variant=RAW", "prediction_slice_get", 200).json()
     expected_raw = (environment["accepted"]["predictions"]["RUN_9001"][:, :, 2].T != 0).astype(np.uint8) * 255
     assert np.array_equal(png_array(api.client.get(raw_again["content_url"]).content), expected_raw)
