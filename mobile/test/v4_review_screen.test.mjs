@@ -217,8 +217,10 @@ test('RS8 save: a new version with its source identity, the review CORRECTED, sa
   assert.equal(s.review.latestVersion.reviewed_mask_id, s.notice.reviewedMaskId);
   assert.equal(s.notice.sourceMaskId, RUN.raw_prediction_artifact_id);
   assert.equal(s.notice.sourceMaskKind, 'RAW_PREDICTION');
-  // the notice says it in words; the ids stay in the notice's fields, for the Details sheet
-  assert.equal(s.notice.text, 'Correction saved. The review is now Corrected.');
+  // the notice is one short line in words (the count of saved versions, as the Details sheet counts them); the ids
+  // stay in the notice's fields, for the Details sheet
+  assert.equal(s.notice.text, `Saved · version ${versions + 1}`);
+  assert.doesNotMatch(s.notice.text, /REVMASK|REVIEW_|sha256|ART_/);
   // an edit after the save (outside the blob, so it changes pixels) is
   // UNSAVED on top of the saved layer
   ctl.touch.grant([at(450, 300)]);
@@ -226,6 +228,38 @@ test('RS8 save: a new version with its source identity, the review CORRECTED, sa
   s = ctl.getState();
   assert.equal(s.slice.maskState, MASK_STATE.UNSAVED);
   assert.ok(s.layers.saved.length > 0 && s.layers.unsaved.length > 0);
+});
+
+test('RS8b a control that is off has a reason in plain words; a control that is on has none; a tap on it says it as a note', async () => {
+  const ctl = await readyScreen();
+  let s = ctl.getState();
+  // a fresh review on its middle slice: nothing to save, undo, redo or reset, but the tools work
+  assert.equal(s.why.edit, null);
+  assert.equal(s.why.save, 'No unsaved edits to save.');
+  assert.equal(s.why.undo, 'Nothing to undo.');
+  assert.equal(s.why.redo, 'Nothing to redo.');
+  assert.equal(s.why.reset, 'Nothing to reset: the slice is still the source.');
+  assert.equal(s.why.source, null);
+  assert.equal(s.why.prev, null);
+  assert.equal(s.why.next, null);
+  ctl.touch.grant([at(380, 276)]);
+  ctl.touch.release();
+  s = ctl.getState();
+  assert.deepEqual([s.why.save, s.why.undo, s.why.reset], [null, null, null], 'a stroke turns Save, Undo and Reset on');
+  assert.equal(s.canSave, true);
+  assert.equal(s.why.redo, 'Nothing to redo.');
+  // every reason is a plain sentence: no id, no code, no revision
+  for (const text of Object.values(s.why).filter(Boolean)) assert.match(text, /^[A-Z][^_]*\.$/, text);
+  // the ends of the volume
+  await ctl.setSlice(0);
+  assert.equal(ctl.getState().why.prev, 'This is the first slice.');
+  await ctl.setSlice(87);
+  assert.equal(ctl.getState().why.next, 'This is the last slice.');
+  // a tap on a control that is off shows its reason as a one-line note (kind info), and the note can be dismissed
+  s = ctl.say(s.why.redo);
+  assert.deepEqual({ kind: s.notice.kind, text: s.notice.text }, { kind: 'info', text: 'Nothing to redo.' });
+  s = ctl.dismissNotice();
+  assert.equal(s.notice, null);
 });
 
 test('RS9 STALE_REVISION while saving keeps the edits, offers Refresh only, and saves after it', async () => {

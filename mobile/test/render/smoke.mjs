@@ -1154,7 +1154,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   // SCR-08 rows open a sheet with the finding's actions; the row is found by the words a screen reader says.
   const openFinding = async (r, startsWith = '') => {
     const hits = r.root.findAll((n) => n.type === 'TouchableOpacity' && typeof n.props.accessibilityLabel === 'string'
-      && / · Slice \d+$/.test(n.props.accessibilityLabel) && n.props.accessibilityLabel.startsWith(startsWith));
+      && / · Slice \d+/.test(n.props.accessibilityLabel) && n.props.accessibilityLabel.startsWith(startsWith));
     if (!hits.length) throw new Error(`no finding row; labels: ${r.root.findAll((x) => x.props && x.props.accessibilityLabel).map((x) => x.props.accessibilityLabel).slice(0, 20).join(' | ')}`);
     await act(async () => { hits[0].props.onPress(); });
   };
@@ -1165,13 +1165,46 @@ function reviewBackend({ seedVersion = false } = {}) {
   const openReview = async (r) => { await act(async () => { byId(r, 'review-status')[0].props.onPress(); }); await tick(120); };
   const closeReview = async (r) => { await act(async () => { byId(r, 'review-sheet-close')[0].props.onPress(); }); };
   const byId = (r, id) => r.root.findAll((n) => n.props && n.props.testID === id);
-  const alertNow = (title) => (globalThis.__alerts || []).filter((a) => a[0] === title).pop();
-  const answerAlert = async (title, label) => {
-    const a = alertNow(title);
-    if (!a) throw new Error(`no alert "${title}"; alerts: ${(globalThis.__alerts || []).map((x) => x[0]).join(' | ')}`);
-    const b = a[2].find((x) => x.text === label);
-    await act(async () => { b.onPress(); });
+  // Every Cancel / OK question of V4 is the viewer's own sheet (confirm.js), never the system dialog: it is found by its
+  // title, its lines are read, and it is answered with one of its buttons.
+  const confirmOf = (r, title) => {
+    const sheet = byId(r, 'confirm-sheet')[0];
+    const head = sheet ? sheet.findAll((n) => n.props.accessibilityRole === 'header')[0] : null;
+    if (!sheet || !head || textOf(head) !== title) return null;
+    return { sheet, lines: sheet.findAll((n) => n.props.testID === 'confirm-line').map(textOf) };
+  };
+  const answerConfirm = async (r, title, label) => {
+    const c = confirmOf(r, title);
+    if (!c) throw new Error(`no question "${title}" on screen; questions open: ${byId(r, 'confirm-sheet').length}`);
+    const b = c.sheet.findAll((n) => isBtn(n, label))[0];
+    if (!b) throw new Error(`question "${title}" has no button "${label}"`);
+    await act(async () => { b.props.onPress(); });
     await tick(80);
+  };
+  const openSheets = (r) => r.root.findAll((n) => n.type === 'View' && n.props.testID === 'confirm-sheet').length;
+  // Dismissed with no button: the sheet's own close button, or the system back button (the Modal's onRequestClose).
+  const dismissConfirm = async (r, how) => {
+    if (how === 'close') {
+      await act(async () => { byId(r, 'confirm-sheet-close')[0].props.onPress(); });
+    } else {
+      const modal = r.root.findAll((n) => typeof n.props.onRequestClose === 'function' && n.props.visible === true
+        && n.findAll((x) => x.props.testID === 'confirm-sheet').length > 0)[0];
+      await act(async () => { modal.props.onRequestClose(); });
+    }
+    await tick(60);
+  };
+  // The touch area of a control is its own height plus its hitSlop above and below (a width likewise). A control with
+  // no height of its own (its parent sizes it) is not measured here.
+  const flatStyle = (st) => (Array.isArray(st) ? Object.assign({}, ...st.map(flatStyle)) : (st && typeof st === 'object' ? st : {}));
+  const touchAreas = (root) => root.findAll((n) => (n.type === 'TouchableOpacity' || n.type === 'Pressable') && n.props.onPress).map((n) => {
+    const st = flatStyle(n.props.style);
+    const h = typeof st.height === 'number' ? st.height : (typeof st.minHeight === 'number' ? st.minHeight : null);
+    const slop = n.props.hitSlop || {};
+    return { label: n.props.accessibilityLabel || textOf(n), h: h === null ? null : h + (slop.top || 0) + (slop.bottom || 0) };
+  });
+  const noticeIconOf = (r) => {
+    const box = byId(r, 'canvas-notice')[0];
+    return box ? box.findAll(isIcon).map((n) => n.props.testID).join() : null;
   };
   const canvasOf = (r) => r.root.findAll((n) => n.type === 'View' && n.props.__pan)[0].props.__pan;
   const evt = (...pts) => ({ nativeEvent: { touches: pts.map((p) => ({ pageX: p.x, pageY: p.y })) } });
@@ -1220,12 +1253,12 @@ function reviewBackend({ seedVersion = false } = {}) {
   const be = reviewBackend();
   const r = await mount(be);
   check('V4a', onScreen(r, 'SCR-08') && has(r, /seed finding/) && has(r, /^Under-segmentation$/) && has(r, /^Open$/)
-    && has(r, /^CASE_0061 · Slice 45$/) && !has(r, /RUN_A|EXP_DEMO|FINDING_1/),
-  'SCR-08 lists the finding as a row: type, status tag, case and slice counted from 1, and no run, experiment or finding id on the page');
+    && has(r, /^CASE_0061 · Slice 45 · Raw$/) && !has(r, /RUN_A|EXP_DEMO|FINDING_1/),
+  'SCR-08 lists the finding as a row: type, status tag, case, slice counted from 1 and the prediction (this experiment has no label, so none is written), and no run, experiment or finding id on the page');
   await openFinding(r);
-  check('V4a', has(r, /^Finding FINDING_1$/) && has(r, /^Run RUN_A$/) && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45 \(z = 44\)$/)
+  check('V4a', has(r, /^Finding FINDING_1$/) && has(r, /^Run RUN_A$/) && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45$/) && !has(r, /\bz = /)
     && has(r, /^Prediction RAW$/) && btn(r, 'Open evidence') && btn(r, 'Review / correct') && btn(r, 'Resolve'),
-  'the finding\'s sheet has its actions and, in full, its ids and the slice both ways');
+  'the finding\'s sheet has its actions and, in full, its ids and the slice counted from 1 (no z)');
   await toReview(r);
   await openDetails(r);
   check('V4b', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^Prediction RAW$/) && has(r, /^Status Not reviewed \(revision 1\)$/)
@@ -1301,35 +1334,38 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4t', !byId(r, 'brush-ring')[0] && !byId(r, 'painting')[0] && rects() === withEdits, 'the ring goes with the finger');
   await pressBack(r);
   await tick(60);
-  const guard1 = alertNow('Unsaved edits');
-  check('V4d', guard1 && /Slice 45 has unsaved edits/.test(guard1[1]) && onScreen(r, 'SCR-06'),
-    'LEAVE GUARD: Back with unsaved edits asks first, and nothing has moved yet');
-  await answerAlert('Unsaved edits', 'Stay');
-  check('V4d', onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits', '"Stay" keeps the screen and the edit');
+  const guard1 = confirmOf(r, 'Unsaved edits');
+  check('V4d', guard1 && /Slice 45 has unsaved edits/.test(guard1.lines[0]) && guard1.lines[1] === 'Leave anyway?' && onScreen(r, 'SCR-06')
+    && openSheets(r) === 1 && !(globalThis.__alerts || []).some((a) => /^(Unsaved edits|Save correction\?|Reset to the source\?)$/.test(a[0])),
+  'LEAVE GUARD: Back with unsaved edits asks first (in the viewer\'s own sheet, not a system dialog), and nothing has moved yet');
+  await answerConfirm(r, 'Unsaved edits', 'Stay');
+  check('V4d', onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && !confirmOf(r, 'Unsaved edits'),
+    '"Stay" closes the question and keeps the screen and the edit');
   let handled;
-  globalThis.__alerts = [];
   await act(async () => { handled = BackHandler.__press(); });
   await tick(60);
-  check('V4d', handled === true && alertNow('Unsaved edits'), 'the Android back button asks too');
-  await answerAlert('Unsaved edits', 'Stay');
+  check('V4d', handled === true && confirmOf(r, 'Unsaved edits'), 'the Android back button asks too');
+  await answerConfirm(r, 'Unsaved edits', 'Stay');
 
-  // #88 QA N-3: a guard must settle on EVERY path. Dismissing the prompt without pressing a button (Android: a tap
-  // outside it) is an answer too - onDismiss says "stay". A guard that never settled would keep the shell's
-  // one-prompt latch closed and refuse every later Back, tab and push on this screen.
-  globalThis.__alerts = [];
+  // #88 QA N-3: a guard must settle on EVERY path. Dismissing the question without pressing its button (its close
+  // button, the system back button, a tap outside it) is an answer too: "stay". A guard that never settled would keep
+  // the shell's one-prompt latch closed and refuse every later Back, tab and push on this screen.
   await pressBack(r);
   await tick(60);
-  const dismissable = alertNow('Unsaved edits');
-  check('V4q', dismissable && dismissable[3] && dismissable[3].cancelable === true && typeof dismissable[3].onDismiss === 'function',
-    'the leave prompt can be dismissed without a button, and says what dismissing means (onDismiss)');
-  await act(async () => { dismissable[3].onDismiss(); });
-  await tick(60);
-  globalThis.__alerts = [];
+  check('V4q', confirmOf(r, 'Unsaved edits') && r.root.findAll((n) => n.type === 'TouchableOpacity' && n.props.testID === 'confirm-sheet-close').length === 1,
+    'the leave question can be dismissed without its button: it has a close button, and the system back button closes it');
+  await dismissConfirm(r, 'close');
+  check('V4q', !confirmOf(r, 'Unsaved edits') && onScreen(r, 'SCR-06'), 'its close button means Stay');
   await pressBack(r);
   await tick(60);
-  check('V4q', Boolean(alertNow('Unsaved edits')) && onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits',
-    'after a dismissed prompt the next Back asks again (the latch was released) and nothing moved or was lost');
-  await answerAlert('Unsaved edits', 'Stay');
+  check('V4q', Boolean(confirmOf(r, 'Unsaved edits')) && onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits',
+    'after a dismissed question the next Back asks again (the latch was released) and nothing moved or was lost');
+  await dismissConfirm(r, 'back');
+  await pressBack(r);
+  await tick(60);
+  check('V4q', Boolean(confirmOf(r, 'Unsaved edits')) && onScreen(r, 'SCR-06'),
+    'the system back button dismisses the question too, and the next Back asks again');
+  await answerConfirm(r, 'Unsaved edits', 'Stay');
 
   // --- undo / redo, then exactly one pixel at radius 0 ---
   await pressExact(r, 'Undo');
@@ -1345,12 +1381,23 @@ function reviewBackend({ seedVersion = false } = {}) {
   // --- flag with the review status (H8), then save (H9) ---
   // Flag asks why first (V4 item 3); the reason is checked like a note and sent with the change. It is an action
   // of the review sheet.
+  // P11: every control of the picture, its tools and its panel has a touch area of at least 48 dp (its own height plus
+  // hitSlop). The brush sizes have no height of their own: the shared SegmentedControl sizes them with its track.
+  const areasPanel = touchAreas(r.root).filter((a) => a.h !== null);
+  check('V4P11', areasPanel.length >= 10 && areasPanel.every((a) => a.h >= 48),
+    `P11: ${areasPanel.length} controls on SCR-06 measured (tools, slice buttons, Reset, Save, status), none under 48 dp (shortest ${Math.min(...areasPanel.map((a) => a.h))})`);
   await openReview(r);
+  const areasSheet = touchAreas(byId(r, 'review-sheet')[0]).filter((a) => a.h !== null);
+  check('V4P11', areasSheet.length >= 6 && areasSheet.every((a) => a.h >= 48),
+    `P11: ${areasSheet.length} controls of the review sheet measured (Accept, Flag, Not reviewed, Cancel edits, zoom, New finding), none under 48 dp (shortest ${Math.min(...areasSheet.map((a) => a.h))})`);
   await pressExact(r, 'Flag');
   check('V4u', byId(r, 'flag-box')[0] && btn(r, 'Flag with this reason').props.disabled === true && !be.writes().some((q) => q.method === 'PATCH'),
     'Flag opens the reason box; its send button is off while the reason is empty, and nothing is sent');
+  check('V4Pe', byId(r, 'flag-why').length === 1 && textOf(byId(r, 'flag-why')[0]) === 'A flag needs a reason: say what is wrong first.',
+    'P13: with no reason typed, the off send button says why, in a quiet line');
   const reasonBox = () => r.root.findAll((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Flag reason')[0];
   await act(async () => { reasonBox().props.onChangeText('Seen with Dr Smith'); });
+  check('V4Pe', byId(r, 'flag-why').length === 0, 'the line goes once there is a reason');
   check('V4u', btn(r, 'Flag anyway') && /looks like a person.s name/.test(textOf(byId(r, 'note-warning')[0])),
     'a reason that may name a person is warned about: the button reads "Flag anyway"');
   await act(async () => { reasonBox().props.onChangeText('Boundary misses the septal wall on this slice.'); });
@@ -1359,8 +1406,9 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4f', has(r, /^Flagged$/) && be.writes().some((q) => q.method === 'PATCH' && q.body.status === 'FLAGGED' && q.body.expected_revision === 1
     && q.body.reason === 'Boundary misses the septal wall on this slice.') && !byId(r, 'flag-box')[0],
   'the flag sends review_patch with expected_revision and the reason; the review reads FLAGGED and the box closes');
-  check('V4f', !btn(r, 'Mark corrected') && has(r, /^Saving a correction marks the review Corrected\.$/),
-    'CORRECTED is not offered as a status: only Save reaches it, and the page says so');
+  check('V4f', !btn(r, 'Mark corrected') && has(r, /^A flagged review changes only when a correction is saved, which marks it Corrected\.$/)
+    && btn(r, 'Accept').props.disabled === true && btn(r, 'Not reviewed').props.disabled === true,
+  'CORRECTED is not offered as a status: only Save reaches it, and the page says so, next to the two buttons that are off');
   await closeReview(r);
   // B7: zoom in (two fingers) before Save, and the view after Save is the view before it, even though the canvas changes size.
   await pinchOut(r);
@@ -1368,10 +1416,18 @@ function reviewBackend({ seedVersion = false } = {}) {
   const viewBeforeSave = viewNow();
   check('V4z', /scale\((\d+\.?\d*)\)/.exec(viewBeforeSave) && Number(/scale\((\d+\.?\d*)\)/.exec(viewBeforeSave)[1]) > fit.zoom * 1.5, 'two fingers moving apart zoomed the picture in');
   await pressExact(r, 'Save');
-  const ask = alertNow('Save correction?');
-  check('V4g', ask && ask[1].includes(`Source: RAW prediction ${be.RAW_ID}`) && /Flagged to Corrected/.test(ask[1]) && /Slice: 45\n/.test(ask[1]) && !be.writes().some((q) => q.method === 'PUT'),
-    'Save names the source mask first, and nothing is sent until it is confirmed');
-  await answerAlert('Save correction?', 'OK');
+  const ask = confirmOf(r, 'Save correction?');
+  const askText = ask ? ask.sheet.findAll((n) => n.type === 'Text').map(textOf).join(' | ') : '';
+  check('V4g', ask && ask.lines.join(' | ') === 'Flagged → Corrected | Slice 45 | The source prediction is never changed.'
+    && !askText.includes(be.RAW_ID) && !/ART_|RAW prediction|REVIEW_|sha256/.test(askText) && !be.writes().some((q) => q.method === 'PUT'),
+  `Save asks in the viewer's own sheet, in plain words and with no id ("${askText}"), and nothing is sent until it is confirmed`);
+  check('V4g', ask && ['Cancel', 'Save'].every((l) => ask.sheet.findAll((n) => isBtn(n, l)).length === 1)
+    && ask.sheet.findAll((n) => n.type === 'TouchableOpacity' && n.props.testID === 'confirm-ok').length === 1,
+  'the question has one Cancel and one Save button');
+  await answerConfirm(r, 'Save correction?', 'Cancel');
+  check('V4g', !confirmOf(r, 'Save correction?') && !be.writes().some((q) => q.method === 'PUT'), 'Cancel closes the question and sends nothing');
+  await pressExact(r, 'Save');
+  await answerConfirm(r, 'Save correction?', 'Save');
   await tick(150);
   const puts = be.writes().filter((q) => q.method === 'PUT');
   const commits = be.writes().filter((q) => q.method === 'POST' && q.path.endsWith('/commit'));
@@ -1384,7 +1440,15 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4g', puts[0].body.source_mask_id === be.RAW_ID && puts[0].body.expected_revision === 2 && commits.length === 1 && commits[0].body.expected_revision === 3,
     'the PUT names the review\'s source and carries expected_revision 2; the commit carries 3 (revision moves with every write)');
   const notice = byId(r, 'notice')[0];
-  check('V4g', notice && textOf(notice) === 'Correction saved. The review is now Corrected.', `the notice says it in words: ${notice ? textOf(notice) : '-'}`);
+  check('V4g', notice && textOf(notice) === 'Saved · version 1', `the notice is one short line in words: ${notice ? textOf(notice) : '-'}`);
+  // P1: the text must be able to show. A Text that grows (flex: 1) inside a box that is only as wide as its content
+  // collapses to nothing and leaves the check mark alone in an empty box; a Text that shrinks (flexShrink) does not.
+  const noticeStyle = flatStyle(notice.props.style);
+  const noticeBox = byId(r, 'canvas-notice')[0];
+  check('V4g', noticeStyle.flexShrink === 1 && noticeStyle.flex === undefined && noticeStyle.flexGrow === undefined && textOf(notice).trim().length > 0
+    && noticeBox && flatStyle(noticeBox.props.style).minHeight >= 48 && noticeBox.props.accessibilityLiveRegion === 'polite',
+  'P1: the notice text shrinks, never grows (so it cannot collapse beside the icon), the box is a 48 dp touch target and a live region');
+  check('V4g', noticeIconOf(r) === 'icon-IconCheck', 'a saved notice has a check mark and its words');
   await openDetails(r);
   check('V4g', has(r, /^Latest version REVMASK_1$/) && has(r, /^Made from .* \(RAW_PREDICTION\)$/) && has(r, /^1 version in all$/) && has(r, /^Status Corrected \(revision 4\)$/)
     && has(r, /^Edits continue from version REVMASK_1$/),
@@ -1398,6 +1462,33 @@ function reviewBackend({ seedVersion = false } = {}) {
     'B7: after Save the zoom and pan are unchanged (also when the canvas then changes size), and Undo and Redo are disabled');
   check('V4g', !be.writes().some((q) => q.method === 'PATCH' && q.body.status === 'CORRECTED'), 'no PATCH to CORRECTED ever: the commit alone made it');
   check('V4g', btn(r, 'Save').props.disabled === true, 'Save is disabled again: nothing changed since the commit');
+
+  // A message about something that went well fades by itself (NOTICE_MS); it is not left over the picture.
+  await tick(4300);
+  check('V4g', !byId(r, 'canvas-notice')[0] && !byId(r, 'notice')[0] && textOf(byId(r, 'mask-state')[0]) === 'Saved',
+    'the "Saved" notice goes by itself after a few seconds; the state it announced (Corrected, Saved) stays on the page');
+
+  // P13: once the review is Corrected its status buttons are off, and the sheet says why next to them. Cancel edits
+  // is off too (nothing unsaved), and says so.
+  await openReview(r);
+  check('V4Pa', btn(r, 'Accept').props.disabled === true && btn(r, 'Flag').props.disabled === true && btn(r, 'Not reviewed').props.disabled === true
+    && textOf(byId(r, 'status-hint')[0]) === 'A corrected review is final: its status does not change.'
+    && btn(r, 'Cancel edits').props.disabled === true && textOf(byId(r, 'cancel-edits-why')[0]) === 'No unsaved edits to cancel.',
+  'P13: a Corrected review is final: Accept, Flag and Not reviewed are off and the sheet says why; Cancel edits is off and says there is nothing to cancel');
+  await closeReview(r);
+  // The tools that are off say why too: Undo and Redo after a save, by hint, and by a note when tapped.
+  const undoWhy = r.root.findAll((n) => n.type === 'Pressable' && n.props.accessibilityLabel === 'Undo')[0];
+  check('V4Pb', undoWhy && undoWhy.props.accessibilityHint === 'Nothing to undo.' && undoWhy.props.accessibilityState.disabled === true
+    && btn(r, 'Undo').props.disabled === true,
+  'P13: Undo is off after a save, and its accessibility hint says "Nothing to undo."');
+  await act(async () => { undoWhy.props.onPress(); });
+  check('V4Pb', textOf(byId(r, 'notice')[0]) === 'Nothing to undo.' && noticeIconOf(r) === 'icon-IconInfo',
+    'P13: a tap on it says so in a one-line note (an info mark, not a check)');
+  await act(async () => { byId(r, 'canvas-notice')[0].props.onPress(); });
+  check('V4Pb', !byId(r, 'notice')[0], 'P13: tapping the note dismisses it');
+  const saveWhy = r.root.findAll((n) => n.type === 'Pressable' && n.props.accessibilityLabel === 'Save')[0];
+  check('V4Pb', saveWhy && saveWhy.props.accessibilityHint === 'No unsaved edits to save.' && btn(r, 'Save').props.disabled === true,
+    'P13: Save is off after a save, and says "No unsaved edits to save."');
 
   // The review timeline (V4 item 3): read from review_history_list when opened, newest first, one line per save.
   await openReview(r);
@@ -1425,21 +1516,24 @@ function reviewBackend({ seedVersion = false } = {}) {
 
   // --- STALE_REVISION keeps the edit and offers Refresh (not Retry) ---
   await toReview(r);
-  globalThis.__alerts = [];
   await pressExact(r, 'Reset');
-  const resetAsk = alertNow('Reset to the source?');
+  const resetAsk = confirmOf(r, 'Reset to the source?');
   check('V4i', has(r, /^Corrected$/) && textOf(byId(r, 'mask-state')[0]) === 'Saved'
-    && resetAsk && /original prediction, not to your last saved version/.test(resetAsk[1]),
+    && resetAsk && /original prediction, not to your last saved version/.test(resetAsk.lines[0]),
   'reopening the CORRECTED review continues from its latest version (N-4): Saved, and the Reset question says it goes to the original prediction');
+  await answerConfirm(r, 'Reset to the source?', 'Cancel');
   check('V4i', be.requests.some((q) => q.path.includes('/reviewed-masks/REVMASK_1/slices/44')) && be.requests.some((q) => q.path.includes('/artifacts/rev-REVMASK_1-44')),
     'the working base slice was read from the latest version (reviewed_mask_slice_get + its bytes)');
   await pressExact(r, '7 px');
   await stroke(r, [100, 100]);
   be.db.review.revision += 1; // somebody else wrote: our expected_revision is stale
   await pressExact(r, 'Save');
-  await answerAlert('Save correction?', 'OK');
+  await answerConfirm(r, 'Save correction?', 'Save');
   await tick(150);
   check('V4j', has(r, /STALE MISMATCH/), 'the stale save is the STALE_MISMATCH state');
+  const staleSave = r.root.findAll((n) => n.type === 'Pressable' && n.props.accessibilityLabel === 'Save')[0];
+  check('V4Pc', staleSave && staleSave.props.accessibilityHint === 'Nothing can be saved until the review is refreshed.',
+    'P13: Save is off while the review is stale, and says it must be refreshed first');
   check('V4j', r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === 'Refresh').length >= 1
     && r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === 'Retry').length === 0
     && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && btn(r, 'Save').props.disabled === true,
@@ -1453,7 +1547,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4j', btn(r, 'Save').props.disabled === false && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && reloaded,
     'after Refresh the review is reloaded at the server\'s revision and the edit is still there');
   await pressExact(r, 'Save');
-  await answerAlert('Save correction?', 'OK');
+  await answerConfirm(r, 'Save correction?', 'Save');
   await tick(150);
   const secondPut = be.requests.filter((q) => q.method === 'PUT').slice(stalePuts)[0];
   check('V4j', secondPut && secondPut.body.expected_revision === 5 && be.db.versions.length === 2
@@ -1464,9 +1558,9 @@ function reviewBackend({ seedVersion = false } = {}) {
   await openReview(r);
   await pressExact(r, 'New finding here');
   await tick(150);
-  check('V4k', onScreen(r, 'SCR-08') && has(r, /^CASE_0061 · Slice 45 · RAW$/) && has(r, /^New finding$/)
-    && has(r, /^CASE_0061 · Slice 45$/) && !has(r, /run RUN_A/),
-  'New finding here opens SCR-08 with the case, slice and variant of the review; the bar says where, not the run');
+  check('V4k', onScreen(r, 'SCR-08') && textOf(byId(r, 'finding-context')[0]) === 'CASE_0061 · Slice 45 · Raw' && has(r, /^New finding$/)
+    && has(r, /^CASE_0061 · Slice 45$/) && !has(r, /run RUN_A|EXP_DEMO/),
+  'New finding here opens SCR-08 with the case, slice and prediction of the review (this experiment has no label, so none is written); the bar says where, not the run');
   await pressExact(r, 'Over-segmentation');
   const note = r.root.findAll((n) => n.type === 'TextInput')[0];
   // Privacy (V4 item 5): a note that may hold a personal detail is warned about before it is saved.
@@ -1562,6 +1656,63 @@ function reviewBackend({ seedVersion = false } = {}) {
   'this build has no expo-print: Export PDF is off and says why in plain words, and the screen works');
   await act(async () => { fl.unmount(); });
 
+  // --- the experiment by its label (P5, P6), type chips that wrap (P8), 48 dp touch areas (P11), a reason for a button
+  // that is off (P13). The route is the one SCR-06's "New finding here" pushes, on the study's real experiment EXP-D-100. ---
+  const bl = reviewBackend();
+  const seedL = bl.db.findings[0];
+  bl.db.findings.push({
+    ...seedL, finding_id: 'FINDING_5', revision: null, note: 'no version finding',
+    evidence: { ...seedL.evidence, experiment_id: 'EXP-D-PP', prediction_variant: 'PROCESSED' },
+  });
+  const runtimeL = liveRuntime(bl.fetchImpl);
+  let fz;
+  await act(async () => {
+    fz = TestRenderer.create(React.createElement(RuntimeProvider, { runtime: runtimeL },
+      React.createElement(FindingsScreen, {
+        runtime: runtimeL, nav: nav8,
+        params: { caseId: 'CASE_0061', sliceIndex: 44, runId: 'RUN_A', variant: 'RAW', experimentId: 'EXP-D-100' },
+      })), nodeMock);
+  });
+  await tick(150);
+  check('V4P6', byId(fz, 'finding-context').length === 1 && textOf(byId(fz, 'finding-context')[0]) === 'CASE_0061 · Slice 45 · DINOv2 100 % · Raw'
+    && !has(fz, /EXP-|RUN_|FINDING_/),
+  'P6: the new-finding form names the experiment by its label ("CASE_0061 · Slice 45 · DINOv2 100 % · Raw"), and no id is on the page');
+  const chipBox = byId(fz, 'type-chips')[0];
+  const chipStyle = flatStyle(chipBox.props.style);
+  check('V4P8', chipStyle.flexWrap === 'wrap' && !fz.root.findAll((n) => n.type === 'ScrollView' && n.props.horizontal).length
+    && chipBox.findAll((n) => n.type === 'TouchableOpacity').length === 6
+    && byId(fz, 'finding-form')[0].findAll((n) => n.type === 'View' && flatStyle(n.props.style).flexWrap === 'wrap').length >= 1,
+  'P8: the type chips on SCR-08 wrap into lines (no row that scrolls sideways), in the list and in the form');
+  const areasL = touchAreas(fz.root).filter((a) => a.h !== null);
+  const shortL = areasL.filter((a) => a.h < 48);
+  check('V4P11', areasL.length >= 12 && shortL.length === 0 && chipStyle.rowGap >= 16,
+    `P11: ${areasL.length} controls on SCR-08 measured, none under 48 dp (shortest ${Math.min(...areasL.map((a) => a.h))}); chip rows are 16 dp apart so their touch areas do not overlap${shortL.length ? ` (short: ${shortL.map((a) => `${a.label} ${a.h}`).join(', ')})` : ''}`);
+  await pressExact(fz, 'Boundary disagreement');
+  await pressExact(fz, 'Create finding');
+  await tick(150);
+  check('V4P5', has(fz, /^CASE_0061 · Slice 45 · DINOv2 100 % · Raw$/) && has(fz, /^CASE_0061 · Slice 45 · DINOv2 100 % post-processed$/)
+    && has(fz, /^CASE_0061 · Slice 45 · Raw$/) && !has(fz, /EXP-|RUN_|FINDING_/),
+  'P5: the rows name the experiment by its label ("DINOv2 100 %", "post-processed"; none where the id has no label), and no id is on the page');
+  await openFinding(fz, 'Boundary disagreement');
+  const sheetL = byId(fz, 'finding-sheet')[0];
+  const detailsL = byId(fz, 'finding-details')[0].findAll((n) => n.type === 'Text').map(textOf);
+  const aboveDetails = sheetL.findAll((n) => n.type === 'Text').map(textOf).filter((t) => !detailsL.includes(t));
+  check('V4P5', textOf(byId(fz, 'finding-where')[0]) === 'CASE_0061 · Slice 45 · DINOv2 100 % · Raw'
+    && !aboveDetails.some((t) => /EXP-|RUN_|FINDING_|\bz = /.test(t))
+    && detailsL.includes('Experiment EXP-D-100') && detailsL.includes('Slice 45') && detailsL.some((t) => /^Run RUN_A$/.test(t)) && detailsL.some((t) => /^Finding FINDING_\d+$/.test(t))
+    && !detailsL.some((t) => /\bz = /.test(t)),
+  'P5: the finding sheet names the experiment by its label; FINDING_, RUN_ and EXP- appear only in its Details section, and "(z = 44)" nowhere');
+  await act(async () => { byId(fz, 'finding-sheet-close')[0].props.onPress(); });
+  const postL = bl.requests.find((q) => q.method === 'POST' && q.path === '/api/v1/findings');
+  check('V4P5', postL && postL.body.experiment_id === 'EXP-D-100' && postL.body.prediction_variant === 'RAW',
+    'the label is only for reading: the finding is still created with the experiment id');
+  await openFinding(fz, 'Under-segmentation');
+  check('V4P13', textOf(byId(fz, 'finding-where')[0]) === 'CASE_0061 · Slice 45 · DINOv2 100 % post-processed'
+    && btn(fz, 'Resolve').props.disabled === true
+    && textOf(byId(fz, 'finding-status-why')[0]) === 'The server sent no version of this finding, so its status cannot be changed here.',
+  'P13: a finding with no version cannot be resolved here, and the sheet says why in plain words');
+  await act(async () => { fz.unmount(); });
+
   // --- an already CORRECTED review (seeded) continues from its latest version; Reset returns to the original ---
   const bs = reviewBackend({ seedVersion: true });
   const rs = await mount(bs);
@@ -1570,11 +1721,11 @@ function reviewBackend({ seedVersion = false } = {}) {
   'a CORRECTED review opens SAVED on its latest version, with nothing to save');
   const sentBefore = bs.writes().length;
   await pressExact(rs, 'Reset');
-  await answerAlert('Reset to the source?', 'OK');
+  await answerConfirm(rs, 'Reset to the source?', 'Reset');
   check('V4m', textOf(byId(rs, 'mask-state')[0]) === 'Unsaved edits' && btn(rs, 'Save').props.disabled === false && bs.writes().length === sentBefore,
     'Reset goes back to the ORIGINAL prediction (not the last version): UNSAVED against the version, and nothing is sent by it');
   await pressExact(rs, 'Save');
-  await answerAlert('Save correction?', 'OK');
+  await answerConfirm(rs, 'Save correction?', 'Save');
   await tick(150);
   const putReset = bs.writes().find((q) => q.method === 'PUT');
   check('V4m', putReset && same(unpackBody(putReset.body), bs.SOURCE) && bs.db.versions.length === 2
@@ -1626,7 +1777,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   bx.db.versions.push({ id: 'REVMASK_1', version: 2, revision: 3, parent: bx.db.versions[0], slices: new Map([[44, theirs]]) });
   bx.db.review.revision += 1; // their commit moved the review: our expected_revision is stale
   await pressExact(rx, 'Save');
-  await answerAlert('Save correction?', 'OK');
+  await answerConfirm(rx, 'Save correction?', 'Save');
   await tick(150);
   check('V4p', has(rx, /STALE MISMATCH/) && textOf(byId(rx, 'mask-state')[0]) === 'Unsaved edits', 'the save is stale: somebody else committed, the edit is still UNSAVED');
   await pressExact(rx, 'Refresh');
@@ -1640,13 +1791,17 @@ function reviewBackend({ seedVersion = false } = {}) {
     && textOf(byId(rx, 'mask-state')[0]) === 'Unsaved edits' && versionsNow,
   'Refresh found REVMASK_1 but does not drop the unsaved edit: it says so in words, and the edit still continues from REVMASK_0');
   await pressExact(rx, 'Save');
-  await answerAlert('Save correction?', 'OK');
+  await answerConfirm(rx, 'Save correction?', 'Save');
   await tick(100);
   check('V4p', /^Another reviewer saved a newer version, and these edits continue from an older one\./.test(textOf(byId(rx, 'notice')[0])) && bx.writes().length === sentAfterRefresh,
     'saving over the older base is refused on the device: nothing is sent');
+  // a refusal has to be read: it does not go by itself (the notices that report success do)
+  await tick(4300);
+  check('V4p', Boolean(byId(rx, 'notice')[0]) && noticeIconOf(rx) === 'icon-IconAlert',
+    'a refusal stays over the picture after the time a success notice would have faded, with an alert mark');
   await openReview(rx);
   await pressExact(rx, 'Cancel edits');
-  await answerAlert('Discard unsaved edits?', 'OK');
+  await answerConfirm(rx, 'Discard unsaved edits?', 'Discard');
   await closeReview(rx);
   await pressBack(rx);
   await tick(60);

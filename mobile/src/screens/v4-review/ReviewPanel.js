@@ -1,6 +1,7 @@
 // The bottom panel of SCR-06, as the viewer's: first row the slice ("Slice 45 / 88" between a previous and a next
 // button) with Reset and Save at the right, second row the brush size. B4: the buttons of the slice row are fixed
 // size and share their row with nothing that can grow, so no text can push Next off the screen.
+// A control that is off says why (Why.js): in its accessibility hint, and as a one-line note when it is tapped.
 
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -11,48 +12,67 @@ import { IconStepBack, IconStepForward } from '../../components/icons';
 import { color, space, type } from '../../components/theme';
 import { sliceParts } from '../../lib/sliceNumber.mjs';
 import { brushSizePx, RADII } from './brush.mjs';
-import confirm from './confirm';
 import { MASK_STATE } from './reviewScreen.mjs';
 import { PANEL_HEIGHT } from './ReviewCanvas';
+import Why from './Why';
 
 // A review that continues from a saved version still resets to the original prediction; the question says so.
 const resetMessage = (b) => (b.baseId
   ? 'Every open slice goes back to the original prediction, not to your last saved version, and the undo history is cleared.'
   : 'Every open slice goes back to the source mask and the undo history is cleared.');
 
-// onSave: asks "Save correction?" (the screen builds the question).
-export default function ReviewPanel({ ctl, st, onSave }) {
+// onSave: asks "Save correction?" (the screen builds the question). ask: the screen's Cancel / OK sheet.
+export default function ReviewPanel({ ctl, st, onSave, ask }) {
   const b = st.brush;
   const busy = Boolean(st.busy);
   const slice = sliceParts(st.slice.index, st.slice.total);
   const sizesOff = !st.canEdit;
+  const why = st.why;
+  const say = (text) => ctl.say(text);
   return (
     <BottomPanel testID="viewer-panel" style={s.panel}>
       <View style={s.row}>
         <View style={s.nav} testID="slice-nav">
-          <IconButton icon={IconStepBack} label="Previous slice" tint={color.t1}
-            disabled={st.slice.index <= 0 || busy} onPress={() => ctl.prevSlice()} />
+          <Why label="Previous slice" reason={why.prev} say={say}>
+            <IconButton icon={IconStepBack} label="Previous slice" tint={color.t1}
+              disabled={st.slice.index <= 0 || busy} onPress={() => ctl.prevSlice()} />
+          </Why>
           <Text style={s.readout} testID="slice-readout">
             Slice <Text style={s.readoutN}>{slice.current}</Text> / {slice.total}
           </Text>
-          <IconButton icon={IconStepForward} label="Next slice" tint={color.t1}
-            disabled={st.slice.index >= st.slice.total - 1 || busy} onPress={() => ctl.nextSlice()} />
+          <Why label="Next slice" reason={why.next} say={say}>
+            <IconButton icon={IconStepForward} label="Next slice" tint={color.t1}
+              disabled={st.slice.index >= st.slice.total - 1 || busy} onPress={() => ctl.nextSlice()} />
+          </Why>
         </View>
         <View style={s.grow} />
-        <Button label="Reset" variant="secondary"
-          disabled={!st.canEdit || (b.maskState === MASK_STATE.SOURCE && !b.canRedo)}
-          onPress={() => confirm('Reset to the source?', resetMessage(b), () => ctl.reset())} />
-        <Button label={st.busy === 'saving' ? 'Saving…' : 'Save'} disabled={!st.canSave} onPress={onSave} testID="save" />
+        <Why label="Reset" reason={why.reset} say={say}>
+          <Button label="Reset" variant="secondary"
+            disabled={!st.canEdit || (b.maskState === MASK_STATE.SOURCE && !b.canRedo)}
+            onPress={() => ask({
+              title: 'Reset to the source?',
+              lines: [resetMessage(b)],
+              okLabel: 'Reset',
+              onOk: () => ctl.reset(),
+            })} />
+        </Why>
+        <Why label="Save" reason={why.save} say={say}>
+          <Button label={st.busy === 'saving' ? 'Saving…' : 'Save'} disabled={!st.canSave} onPress={onSave} testID="save" />
+        </Why>
       </View>
       <View style={s.row}>
         <Text style={s.sizeLabel}>Brush size</Text>
-        <View style={[s.grow, s.sizes, sizesOff && s.off]} pointerEvents={sizesOff ? 'none' : 'auto'}>
-          <SegmentedControl
-            label="Brush size, pixels across"
-            options={RADII.map((rad) => ({ value: rad, label: `${brushSizePx(rad)} px` }))}
-            value={b.radius}
-            onChange={(rad) => ctl.setRadius(rad)}
-          />
+        <View style={[s.grow, s.sizes]}>
+          <Why label="Brush size" reason={why.edit} say={say}>
+            <View style={sizesOff && s.off} pointerEvents={sizesOff ? 'none' : 'auto'}>
+              <SegmentedControl
+                label="Brush size, pixels across"
+                options={RADII.map((rad) => ({ value: rad, label: `${brushSizePx(rad)} px` }))}
+                value={b.radius}
+                onChange={(rad) => ctl.setRadius(rad)}
+              />
+            </View>
+          </Why>
         </View>
       </View>
     </BottomPanel>

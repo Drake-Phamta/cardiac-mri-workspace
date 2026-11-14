@@ -416,8 +416,9 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
       const c = r.lastCommit;
       notice = Object.freeze({
         kind: 'saved',
-        // In words; the new version, its revision and the prediction it corrects are in the Details sheet.
-        text: `Correction saved. The review is now ${statusWord(r.status)}.`,
+        // One short line, as the viewer says things; the version's id, its revision and the prediction it corrects are
+        // in the Details sheet, and the status tag over the picture already reads Corrected.
+        text: `Saved · version ${r.reviewedMasks.length}`,
         reviewedMaskId: c.reviewed_mask_id, checksum: c.checksum, sourceMaskId: c.source_mask_id, sourceMaskKind: c.source_mask_kind,
       });
     } else {
@@ -510,10 +511,39 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     });
   }
 
+  // Why a control is off, in plain words: it goes into the control's accessibility hint, and a tap on the control shows
+  // it as a one-line note (say). null = the control is on, or off for a moment only (a save says "Saving…" itself).
+  function whyOff(brush, layers, canSave) {
+    const px = slice === null ? null : pixels.get(slice);
+    let edit = null;
+    if (busy !== 'saving' && !pixelsReady(slice)) {
+      edit = px && px.kind === PIXELS.UNAVAILABLE ? 'This slice is not drawn, so it cannot be edited.' : 'The slice is still loading.';
+    }
+    const total = shape ? shape[2] : null;
+    let save = null;
+    if (!canSave) {
+      if (!review.current.canWrite) save = 'Nothing can be saved until the review is refreshed.';
+      else if (!busy) save = 'No unsaved edits to save.';
+    }
+    return Object.freeze({
+      edit, // Add, Erase and the brush size
+      undo: edit || (brush && !brush.canUndo ? 'Nothing to undo.' : null),
+      redo: edit || (brush && !brush.canRedo ? 'Nothing to redo.' : null),
+      reset: edit || (brush && brush.maskState === MASK_STATE.SOURCE && !brush.canRedo ? 'Nothing to reset: the slice is still the source.' : null),
+      save,
+      source: layers ? null : 'The slice is not drawn yet.',
+      prev: slice !== null && slice <= 0 ? 'This is the first slice.' : null,
+      next: slice !== null && total !== null && slice >= total - 1 ? 'This is the last slice.' : null,
+    });
+  }
+
   function getState() {
     const brush = session ? session.state() : null;
     const ready = slice !== null && pixelsReady(slice);
     const mri = slice === null ? null : mriUris.get(slice) ?? null;
+    const layers = ready ? layersFor(slice) : null;
+    const canSave = phase === PHASE.READY && review.current.canWrite && !busy && Boolean(brush)
+      && brush.unsavedSlices.length > 0;
     return Object.freeze({
       version,
       phase,
@@ -537,7 +567,7 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
         mriUri: mri ? mri.uri : null,
         mriReason: mri ? mri.reason : null,
       }),
-      layers: ready ? layersFor(slice) : null,
+      layers,
       sourceOnly,
       // While a finger paints: the ring around the pixels the next stamp covers, in source pixels.
       ring: brush && gesture.cursor ? brushRing(gesture.cursor, brush.radius) : null,
@@ -556,8 +586,8 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
         current: Boolean(history && history.revision === review.current.revision),
       }),
       canEdit: editable(),
-      canSave: phase === PHASE.READY && review.current.canWrite && !busy && Boolean(brush)
-        && brush.unsavedSlices.length > 0,
+      canSave,
+      why: whyOff(brush, layers, canSave),
       // The navigator unmounts a covered screen, so the screen sets a leave guard while this is false.
       canLeave: !(brush && brush.unsavedSlices.length > 0),
       leaveBlockedReason: brush && brush.unsavedSlices.length > 0
@@ -605,6 +635,8 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     // Tap on the message to dismiss it. A new stroke dismisses a finished one too ("saved" must not hang over new edits);
     // a refusal stays until it is dismissed or the next action replaces it.
     dismissNotice: () => act(() => { notice = null; }),
+    // A one-line note over the picture, for a tap on a control that is off (its reason is in `why`).
+    say: (text) => act(() => { notice = Object.freeze({ kind: 'info', text }); }),
     cancel: () => act(() => {
       session.cancel();
       notice = Object.freeze({ kind: 'info', text: 'Unsaved changes discarded.' });

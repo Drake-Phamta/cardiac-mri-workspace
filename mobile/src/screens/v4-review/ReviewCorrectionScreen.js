@@ -6,7 +6,7 @@
 // guard, tells the shell what to show in its bar (nav.setContext) and puts the parts together.
 
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { RECOVERY, STATE } from '../../api/states.mjs';
 import { decodeMaskPng } from '../../lib/maskPng';
@@ -17,7 +17,7 @@ import { Sheet } from '../../components/DetailsSheet';
 import StateView, { StatePanel } from '../../components/StateView';
 import { color, radius, size, space, type } from '../../components/theme';
 import { CHROME } from '../../navigation/routes.mjs';
-import confirm from './confirm';
+import useConfirm from './confirm';
 import { statusWord } from './format.mjs';
 import ReviewCanvas, { PANEL_HEIGHT } from './ReviewCanvas';
 import { reviewDetailSections } from './reviewDetails.mjs';
@@ -74,6 +74,8 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   const client = runtime.client;
   const [, tick] = useReducer((n) => n + 1, 0);
   const [reviewOpen, setReviewOpen] = useState(false);
+  // Every Cancel / OK question of this screen is one sheet, drawn once at the bottom of the screen.
+  const [ask, question] = useConfirm();
   useEffect(() => ctl.subscribe(tick), [ctl]);
   useEffect(() => { ctl.start(); }, [ctl]);
   useEffect(() => () => { if (life) life.abort(); }, [life]);
@@ -91,13 +93,18 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   useEffect(() => {
     if (!guarded) return;
     if (st.canLeave) { nav.setLeaveGuard(null); return; }
+    // Every way to dismiss the question (the close button, back, a tap outside) is "Stay", so the guard always settles.
     nav.setLeaveGuard(() => new Promise((resolve) => {
-      Alert.alert('Unsaved edits', `${ctl.getState().leaveBlockedReason} Leave anyway?`, [
-        { text: 'Stay', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'Discard and leave', style: 'destructive', onPress: () => resolve(true) },
-      ], { cancelable: true, onDismiss: () => resolve(false) });
+      ask({
+        title: 'Unsaved edits',
+        lines: [ctl.getState().leaveBlockedReason, 'Leave anyway?'],
+        cancelLabel: 'Stay',
+        okLabel: 'Discard and leave',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
     }));
-  }, [guarded, st.canLeave, nav, ctl]);
+  }, [guarded, st.canLeave, nav, ctl, ask]);
 
   // What the shell's floating app bar and Details sheet show. The bar names the case and the prediction, never a run
   // id; the ids, revisions and checksums are the Details sections. The shell compares this report shallowly, so the
@@ -125,7 +132,7 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
       // With a leave guard the navigator asks; without one, never leave while a slice is unsaved.
       const now = ctl.getState();
       if (guarded || now.canLeave) nav.pop();
-      else Alert.alert('Unsaved edits', now.leaveBlockedReason);
+      else ctl.say(now.leaveBlockedReason);
     } else if (id === RECOVERY.REFRESH || id === RECOVERY.RETRY) ctl.refresh();
   }, [ctl, nav, guarded]);
 
@@ -164,14 +171,22 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   const b = st.brush;
   const src = b.source;
 
+  // The question says what changes in plain words. No id: the source mask and the review are in the Details sheet.
   const askSave = () => {
+    const slices = b.unsavedSlices.map((z) => sliceParts(z, st.slice.total).current);
     const lines = [
-      `Source: ${src.variant} prediction ${src.maskId}${src.synthetic ? ' — synthetic stand-in (fixture mode)' : ''}`,
-      `Slice: ${b.unsavedSlices.map((z) => sliceParts(z, st.slice.total).current).join(', ')}`,
-      `Review: ${statusWord(r.status)} to Corrected. This saves a new version; the source prediction is never changed.`,
+      `${statusWord(r.status)} → Corrected`,
+      `${slices.length === 1 ? 'Slice' : 'Slices'} ${slices.join(', ')}`,
+      'The source prediction is never changed.',
     ];
-    if (r.status === 'ACCEPTED') lines.push('This review was Accepted; saving a correction moves it to Corrected.');
-    confirm('Save correction?', lines.join('\n'), () => ctl.save({ confirmed: r.status === 'ACCEPTED' }));
+    if (r.status === 'ACCEPTED') lines.push('The earlier decision stays in the review history.');
+    if (src.synthetic) lines.push({ text: 'Fixture mode: the mask is a stand-in, not a prediction.', tone: 'warn' });
+    ask({
+      title: 'Save correction?',
+      lines,
+      okLabel: 'Save',
+      onOk: () => ctl.save({ confirmed: r.status === 'ACCEPTED' }),
+    });
   };
   const newFinding = () => {
     setReviewOpen(false);
@@ -192,11 +207,12 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
         <View style={s.banner}><StatePanel view={r.view} what="the review" onAction={onAction} compact /></View>
       )}
       <ToolColumn ctl={ctl} st={st} style={s.tools} />
-      <ReviewPanel ctl={ctl} st={st} onSave={askSave} />
+      <ReviewPanel ctl={ctl} st={st} onSave={askSave} ask={ask} />
 
       <Sheet visible={reviewOpen} onClose={() => setReviewOpen(false)} title="Review" testID="review-sheet">
-        <ReviewSheetBody ctl={ctl} st={st} guarded={guarded} onNewFinding={newFinding} />
+        <ReviewSheetBody ctl={ctl} st={st} guarded={guarded} onNewFinding={newFinding} ask={ask} />
       </Sheet>
+      {question}
     </View>
   );
 }

@@ -11,6 +11,7 @@ import { IconEye } from '../../components/icons';
 import { color, size, type } from '../../components/theme';
 import { MODE, TOOL } from './reviewScreen.mjs';
 import { IconBrush, IconEraser, IconMove, IconRedo, IconUndo } from './toolIcons';
+import Why from './Why';
 
 // Press and hold to see the source prediction alone; releasing brings the edits back. It looks like a ToolButton, but
 // never dims while the finger is down (a pressed TouchableOpacity fades to 20%, which read as "disabled", B6):
@@ -41,24 +42,37 @@ function Dim({ off, children }) {
 }
 
 // style: where the column sits (the screen puts it above the bottom panel, at the right edge).
+// A tool that is off says why (Why.js): in its accessibility hint, and as a one-line note when it is tapped.
 export default function ToolColumn({ ctl, st, style }) {
   const b = st.brush;
   const editable = st.canEdit;
+  const why = st.why;
+  const say = (text) => ctl.say(text);
   const brushing = st.mode === MODE.BRUSH;
   const use = (tool) => { ctl.setTool(tool); ctl.setMode(MODE.BRUSH); };
   return (
     <FloatingToolbar label="Drawing tools" style={style}>
-      <Dim off={!editable}>
-        <ToolButton icon={IconBrush} label="Add" selected={brushing && b.tool === TOOL.ADD} onPress={() => use(TOOL.ADD)} />
-      </Dim>
-      <Dim off={!editable}>
-        <ToolButton icon={IconEraser} label="Erase" selected={brushing && b.tool === TOOL.ERASE} onPress={() => use(TOOL.ERASE)} />
-      </Dim>
+      <Why label="Add" reason={why.edit} say={say}>
+        <Dim off={!editable}>
+          <ToolButton icon={IconBrush} label="Add" selected={brushing && b.tool === TOOL.ADD} onPress={() => use(TOOL.ADD)} />
+        </Dim>
+      </Why>
+      <Why label="Erase" reason={why.edit} say={say}>
+        <Dim off={!editable}>
+          <ToolButton icon={IconEraser} label="Erase" selected={brushing && b.tool === TOOL.ERASE} onPress={() => use(TOOL.ERASE)} />
+        </Dim>
+      </Why>
       <ToolButton icon={IconMove} label="Pan" selected={st.mode === MODE.PAN} onPress={() => ctl.setMode(MODE.PAN)} />
-      <HoldSource ctl={ctl} on={st.sourceOnly} disabled={!st.layers} />
+      <Why label="Hold to show only the source prediction" reason={why.source} say={say}>
+        <HoldSource ctl={ctl} on={st.sourceOnly} disabled={!st.layers} />
+      </Why>
       <View style={s.line} />
-      <IconButton icon={IconUndo} label="Undo" tint={color.t1} disabled={!editable || !b.canUndo} onPress={() => ctl.undo()} />
-      <IconButton icon={IconRedo} label="Redo" tint={color.t1} disabled={!editable || !b.canRedo} onPress={() => ctl.redo()} />
+      <Why label="Undo" reason={why.undo} say={say}>
+        <IconButton icon={IconUndo} label="Undo" tint={color.t1} disabled={!editable || !b.canUndo} onPress={() => ctl.undo()} />
+      </Why>
+      <Why label="Redo" reason={why.redo} say={say}>
+        <IconButton icon={IconRedo} label="Redo" tint={color.t1} disabled={!editable || !b.canRedo} onPress={() => ctl.redo()} />
+      </Why>
     </FloatingToolbar>
   );
 }

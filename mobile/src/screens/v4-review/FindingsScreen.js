@@ -4,7 +4,7 @@
 // findings.mjs; this file reads the list with useCall, hands it to the controller and draws its state.
 
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import { RECOVERY } from '../../api/states.mjs';
 import { useCall } from '../../api/RuntimeContext';
@@ -17,11 +17,16 @@ import { color, HAIRLINE, MIN_TOUCH, radius, space, type } from '../../component
 import {
   ALL, createFindingsScreen, detailLines, FINDING_TYPE, STATUS_LABEL, TYPE_LABEL, typeLabel, whereLine,
 } from './findings.mjs';
-import { sliceNumber } from './format.mjs';
+import { placeLine, sliceNumber } from './format.mjs';
 import Notice from './Notice';
 import NoteCheck from './NoteCheck';
 import { pdfPrinter } from './pdfExport';
 import { PREDICTION_VARIANT } from '../../lib/caseMode.mjs';
+
+// Touch areas of 48 dp around a smaller look: a 32 dp chip pads 8 above and below; a tab is 48 dp high by itself
+// (a hitSlop above the first row of a list would fall outside the list) and pads 4 either side.
+const CHIP_SLOP = { top: 8, bottom: 8, left: 0, right: 0 };
+const TAB_SLOP = { top: 0, bottom: 0, left: 4, right: 4 };
 
 // An open finding is the one that needs attention (amber); a resolved one is quiet. Always in words too.
 const statusTag = (status) => <Tag label={STATUS_LABEL[status] || 'No status'} tone={status === 'OPEN' ? 'warn' : 'neutral'} />;
@@ -39,7 +44,7 @@ function FilterTabs({ counts, value, onChange }) {
             key={t.key}
             style={[s.tab, on && s.tabOn]}
             onPress={() => onChange(t.key)}
-            hitSlop={{ top: 2, bottom: 2, left: 4, right: 4 }}
+            hitSlop={TAB_SLOP}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
           >
@@ -52,12 +57,14 @@ function FilterTabs({ counts, value, onChange }) {
 }
 
 // One type, as a chip: "Under-segmentation 1". The selected chip is accent on accent-soft, as a selected segment is.
+// The chip is 32 dp high; hitSlop makes its touch area 48 dp, and the rows of a wrapped group are 16 dp apart (rowGap
+// in `chips`) so the areas of two rows never overlap.
 function TypeChip({ label, count = null, selected, onPress }) {
   return (
     <TouchableOpacity
       style={[s.chip, selected && s.chipOn]}
       onPress={onPress}
-      hitSlop={{ top: 8, bottom: 8, left: 0, right: 0 }}
+      hitSlop={CHIP_SLOP}
       accessibilityRole="button"
       accessibilityState={{ selected }}
     >
@@ -74,13 +81,14 @@ function ListTools({ ctl, st }) {
   return (
     <View>
       <FilterTabs counts={counts} value={filter.status} onChange={(status) => ctl.setFilter({ status })} />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.chips}>
+      {/* The chips wrap into lines: nothing is cut at the edge and nothing needs a scroll to be found. */}
+      <View style={s.chips} testID="type-chips">
         <TypeChip label="All types" selected={filter.type === ALL} onPress={() => ctl.setFilter({ type: ALL })} />
         {Object.keys(FINDING_TYPE).map((k) => (
           <TypeChip key={k} label={TYPE_LABEL[k]} count={counts.type[k]} selected={filter.type === k}
             onPress={() => ctl.setFilter({ type: k })} />
         ))}
-      </ScrollView>
+      </View>
       <View style={s.control}>
         <Text style={s.shown}>{st.shown.length} of {counts.all} shown · newest first</Text>
         <Button label={st.busy === 'export' ? 'Opening…' : 'Export PDF'} variant="secondary"
@@ -119,7 +127,8 @@ function FindingRow({ item, onPress }) {
   );
 }
 
-// One finding in full: the whole note, what can be done with it, and every id (the only place they are written).
+// One finding in full: the whole note, what can be done with it, and every id (the only place they are written: the
+// Details part at the bottom; above it the sheet names the experiment by its label).
 function FindingSheet({ item, ctl, st, nav, onClose }) {
   const f = item ? item.finding : null;
   const open = f ? ctl.routeTo(f.findingId) : null;
@@ -131,7 +140,7 @@ function FindingSheet({ item, ctl, st, nav, onClose }) {
         <>
           <View style={s.sheetTop}>
             <View style={s.rowHead}>{statusTag(f.status)}</View>
-            <Text style={s.sheetWhere}>{whereLine(f)}</Text>
+            <Text style={s.sheetWhere} testID="finding-where">{whereLine(f)}</Text>
             {f.note ? <Text style={s.sheetNote} selectable>{f.note}</Text> : <Text style={s.hint0}>No note.</Text>}
             {!item.ok ? item.problems.map((p) => <Text key={p} style={s.problem}>{p}</Text>) : null}
           </View>
@@ -142,8 +151,13 @@ function FindingSheet({ item, ctl, st, nav, onClose }) {
               disabled={!f.revision || Boolean(st.busy)}
               onPress={() => ctl.setStatus(f.findingId, f.status === 'RESOLVED' ? 'OPEN' : 'RESOLVED')} />
             {!open ? <Text style={s.hint0}>This finding records no case and slice, so there is no evidence to open.</Text> : null}
+            {!f.revision ? (
+              <Text style={s.hint0} testID="finding-status-why">
+                The server sent no version of this finding, so its status cannot be changed here.
+              </Text>
+            ) : null}
           </View>
-          <View style={s.details}>
+          <View style={s.details} testID="finding-details">
             <SectionLabel title="Details" />
             {detailLines(f).map((line) => <DetailLine key={line}>{line}</DetailLine>)}
           </View>
@@ -156,10 +170,12 @@ function FindingSheet({ item, ctl, st, nav, onClose }) {
 // The form for a new finding, shown when the route carries a case and slice.
 function CreateForm({ ctl, st }) {
   const c = st.context;
-  const where = [c.caseId, `Slice ${sliceNumber(c.sliceIndex)}`, st.form.variant].filter(Boolean).join(' · ');
+  // "CASE_0029 · Slice 45 · DINOv2 100 % · Raw": the case, the slice, the experiment by its label, the prediction.
+  const where = placeLine({ ...c, variant: st.form.variant });
   return (
     <View style={s.form} testID="finding-form">
-      <SectionLabel title="New finding" meta={where} />
+      <SectionLabel title="New finding" />
+      <Text style={s.formWhere} testID="finding-context">{where}</Text>
       {st.needsVariant && (
         <View style={s.formRow}>
           <Text style={s.formAsk}>Which prediction was on screen?</Text>
@@ -259,16 +275,15 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   notice: { paddingHorizontal: space.l, paddingTop: space.s },
   banner: { paddingHorizontal: space.l, paddingTop: space.s },
-  // filter tabs: 44 dp, a hairline under the row, a 2 dp accent line under the selected tab
+  // filter tabs: 48 dp, a hairline under the row, a 2 dp accent line under the selected tab
   tabs: { flexDirection: 'row', gap: space.xl, paddingHorizontal: space.l, borderBottomWidth: HAIRLINE, borderColor: color.hair },
-  tab: { minWidth: MIN_TOUCH - 8, height: 44, justifyContent: 'center', borderBottomWidth: 2, borderColor: 'transparent' },
+  tab: { minWidth: MIN_TOUCH - 8, height: MIN_TOUCH, justifyContent: 'center', borderBottomWidth: 2, borderColor: 'transparent' },
   tabOn: { borderColor: color.accent },
   tabT: { ...type.body, fontWeight: '500', color: color.t2 },
   tabTOn: { color: color.t1 },
   tabN: { fontWeight: '400', color: color.t3, fontVariant: ['tabular-nums'] },
-  // type chips: a scrolling row, 32 dp high
-  chipScroll: { flexGrow: 0 },
-  chips: { flexDirection: 'row', gap: space.s, paddingHorizontal: space.l, paddingVertical: space.m },
+  // type chips: 32 dp high, wrapped into lines (8 dp across, 16 dp between lines: see TypeChip)
+  chips: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.s, rowGap: space.l, paddingHorizontal: space.l, paddingVertical: space.m },
   chip: {
     height: 32, paddingHorizontal: space.m, borderRadius: radius.m, backgroundColor: color.field, justifyContent: 'center',
   },
@@ -304,9 +319,10 @@ const s = StyleSheet.create({
   details: { gap: space.xs },
   // the new-finding form
   form: { gap: space.m, paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.l, borderBottomWidth: HAIRLINE, borderColor: color.hair },
+  formWhere: { ...type.secondary, color: color.t2, fontVariant: ['tabular-nums'], marginTop: -space.s },
   formRow: { gap: space.s },
   formAsk: { ...type.secondary, color: color.t2 },
-  formChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
+  formChips: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.s, rowGap: space.l },
   input: {
     minHeight: 88, ...type.body, color: color.t1, backgroundColor: color.field, borderRadius: radius.m,
     paddingHorizontal: space.m, paddingVertical: space.m, textAlignVertical: 'top',

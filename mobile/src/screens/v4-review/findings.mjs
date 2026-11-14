@@ -6,7 +6,7 @@ import { PREDICTION_VARIANT } from '../../lib/caseMode.mjs';
 import { STATE, loading, fatalInvalid } from '../../api/states.mjs';
 import { checkNote } from './notes.mjs';
 import { formatUtc } from './history.mjs';
-import { sliceNumber } from './format.mjs';
+import { placeLine, sliceNumber } from './format.mjs';
 
 export const FINDING_TYPE = Object.freeze({
   UNDER_SEGMENTATION: 'UNDER_SEGMENTATION',
@@ -352,20 +352,18 @@ export const STATUS_LABEL = Object.freeze({ OPEN: 'Open', RESOLVED: 'Resolved' }
 
 export const typeLabel = (type) => (type ? TYPE_LABEL[type] || type : 'type not recorded');
 
-// Where a finding is, as a row says it: "CASE_0061 · Slice 45". No run, no ids beyond the case.
+// Where a finding is, as a row and the sheet say it: "CASE_0061 · Slice 45 · DINOv2 100 % · Raw". The experiment is
+// named by its label; no run id, no experiment id, no slice index.
 export function whereLine(f) {
-  const parts = [];
-  if (f.caseId) parts.push(f.caseId);
-  if (Number.isInteger(f.sliceIndex)) parts.push(`Slice ${sliceNumber(f.sliceIndex)}`);
-  return parts.length ? parts.join(' · ') : 'No case recorded';
+  return placeLine(f) || 'No case recorded';
 }
 
-// Everything the finding holds, in full, for the Details sheet and nothing else: every id, the slice both as a
-// person counts it and as the API does, the region, the revision.
+// Everything the finding holds, in full, for the Details part of the sheet and nothing else: every id, the region,
+// the revision. The slice is counted from 1, as everywhere else.
 export function detailLines(f) {
   const lines = [`Finding ${f.findingId ?? 'not saved'}`];
   if (f.caseId) lines.push(`Case ${f.caseId}`);
-  if (Number.isInteger(f.sliceIndex)) lines.push(`Slice ${sliceNumber(f.sliceIndex)} (z = ${f.sliceIndex})`);
+  if (Number.isInteger(f.sliceIndex)) lines.push(`Slice ${sliceNumber(f.sliceIndex)}`);
   if (f.runId) lines.push(`Run ${f.runId}`);
   if (f.variant) lines.push(`Prediction ${f.variant}`);
   if (f.experimentId) lines.push(`Experiment ${f.experimentId}`);

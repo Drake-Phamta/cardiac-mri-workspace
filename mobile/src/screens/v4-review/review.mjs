@@ -76,6 +76,20 @@ export function transitionsFrom(status) {
     .map((to) => Object.freeze({ to, ...checkTransition(status, to) })));
 }
 
+// The one quiet line under the status buttons: why some of them are off, or what a save does. null = nothing to say.
+// `canWrite` is false while the review is stale or could not be read (it is refreshed first); a button that is off only
+// for a moment (a write in flight) needs no line.
+export function statusHint(status, canWrite = true) {
+  if (!canWrite) return 'The status cannot change until the review is refreshed.';
+  switch (status) {
+    case REVIEW_STATUS.NOT_REVIEWED: return 'Saving a correction marks the review Corrected.';
+    case REVIEW_STATUS.ACCEPTED: return 'An accepted review cannot go back to Not reviewed. Saving a correction marks it Corrected.';
+    case REVIEW_STATUS.FLAGGED: return 'A flagged review changes only when a correction is saved, which marks it Corrected.';
+    case REVIEW_STATUS.CORRECTED: return 'A corrected review is final: its status does not change.';
+    default: return null;
+  }
+}
+
 function snapshot(view, fields) {
   const reviewedMasks = Object.freeze([...(fields.reviewedMasks ?? [])]);
   const status = fields.status ?? null;

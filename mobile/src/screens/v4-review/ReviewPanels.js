@@ -2,6 +2,7 @@
 // review's status as a row, the actions that change it (Accept, Flag, Not reviewed), the box that asks why before a
 // flag, the history as rows, the edits and the view (Cancel edits, zoom), and "New finding here".
 // What each does is decided by the controller (ctl) and the model (review.mjs); this only draws and forwards taps.
+// A button that is off says why in a quiet line next to it.
 
 import React from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
@@ -11,9 +12,9 @@ import { Button, IconButton, Tag } from '../../components/Controls';
 import ListRow, { SectionLabel } from '../../components/ListRow';
 import { StatePanel } from '../../components/StateView';
 import { color, HAIRLINE, radius, space, type } from '../../components/theme';
-import confirm from './confirm';
 import { statusWord } from './format.mjs';
 import NoteCheck from './NoteCheck';
+import { statusHint } from './review.mjs';
 import { IconFit, IconZoomIn, IconZoomOut } from './toolIcons';
 
 // The buttons that change the status. CORRECTED is not one of them: only a save reaches it.
@@ -21,11 +22,15 @@ const ACTION_LABEL = Object.freeze({ ACCEPTED: 'Accept', FLAGGED: 'Flag', NOT_RE
 
 // Flag asks why first. The reason is checked like a note: required, at most 500 characters, and a warning when
 // it may hold a personal detail.
-function FlagBox({ ctl, flag, transition, writable }) {
+function FlagBox({ ctl, flag, transition, writable, ask }) {
   const send = () => {
     if (transition && transition.confirm) {
-      confirm('Flag?', 'This review was Accepted. Flagging it keeps the earlier decision in the review history.',
-        () => ctl.submitFlag({ confirmed: true }));
+      ask({
+        title: 'Flag?',
+        lines: ['This review was Accepted. Flagging it keeps the earlier decision in the review history.'],
+        okLabel: 'Flag',
+        onOk: () => ctl.submitFlag({ confirmed: true }),
+      });
     } else ctl.submitFlag();
   };
   return (
@@ -41,6 +46,7 @@ function FlagBox({ ctl, flag, transition, writable }) {
         accessibilityLabel="Flag reason"
       />
       <NoteCheck check={flag.check} />
+      {flag.check.empty ? <Text style={s.hint} testID="flag-why">A flag needs a reason: say what is wrong first.</Text> : null}
       <View style={s.buttons}>
         <Button label="Cancel" variant="secondary" onPress={() => ctl.cancelFlag()} />
         <Button label={flag.check.warnings.length ? 'Flag anyway' : 'Flag with this reason'}
@@ -77,17 +83,25 @@ function HistoryRows({ ctl, history }) {
 }
 
 // st: the controller's state; guarded: the shell lets this screen ask before it is left;
-// onNewFinding: opens SCR-08 with this slice.
-export default function ReviewSheetBody({ ctl, st, guarded, onNewFinding }) {
+// onNewFinding: opens SCR-08 with this slice; ask: the screen's Cancel / OK sheet.
+export default function ReviewSheetBody({ ctl, st, guarded, onNewFinding, ask }) {
   const r = st.review;
   const writable = r.canWrite && !st.busy;
   const askStatus = (t) => {
     if (t.confirm) {
-      confirm(`${ACTION_LABEL[t.to]}?`, `This review was Accepted. Changing it to ${statusWord(t.to)} keeps the earlier decision in the history.`,
-        () => ctl.setStatus(t.to, { confirmed: true }));
+      ask({
+        title: `${ACTION_LABEL[t.to]}?`,
+        lines: [`This review was Accepted. Changing it to ${statusWord(t.to)} keeps the earlier decision in the history.`],
+        okLabel: ACTION_LABEL[t.to],
+        onOk: () => ctl.setStatus(t.to, { confirmed: true }),
+      });
     } else ctl.setStatus(t.to);
   };
   const flagTransition = r.transitions.find((t) => t.to === 'FLAGGED');
+  const hint = statusHint(r.status, r.canWrite);
+  const noEdits = st.brush.unsavedSlices.length === 0;
+  // why Cancel edits is off: nothing to cancel, or the slice cannot be edited (its reason)
+  const cancelWhy = !st.canEdit ? st.why.edit : (noEdits ? 'No unsaved edits to cancel.' : null);
   return (
     <>
       <View style={s.section}>
@@ -104,10 +118,8 @@ export default function ReviewSheetBody({ ctl, st, guarded, onNewFinding }) {
               disabled={!writable || !t.ok} onPress={() => (t.to === 'FLAGGED' ? ctl.startFlag() : askStatus(t))} />
           ))}
         </View>
-        {r.transitions.some((t) => t.code === 'CORRECTED_BY_COMMIT_ONLY') && (
-          <Text style={s.hint}>Saving a correction marks the review Corrected.</Text>
-        )}
-        {st.flag && <FlagBox ctl={ctl} flag={st.flag} writable={writable} transition={flagTransition} />}
+        {hint ? <Text style={s.hint} testID="status-hint">{hint}</Text> : null}
+        {st.flag && <FlagBox ctl={ctl} flag={st.flag} writable={writable} transition={flagTransition} ask={ask} />}
       </View>
 
       <View style={s.section}>
@@ -118,13 +130,19 @@ export default function ReviewSheetBody({ ctl, st, guarded, onNewFinding }) {
       <View style={s.section}>
         <SectionLabel title="Edits and view" />
         <View style={s.buttons}>
-          <Button label="Cancel edits" variant="secondary" disabled={!st.canEdit || st.brush.unsavedSlices.length === 0}
-            onPress={() => confirm('Discard unsaved edits?', 'The working mask goes back to the last save (or the source).', () => ctl.cancel())} />
+          <Button label="Cancel edits" variant="secondary" disabled={!st.canEdit || noEdits}
+            onPress={() => ask({
+              title: 'Discard unsaved edits?',
+              lines: ['The working mask goes back to the last save (or the source).'],
+              okLabel: 'Discard',
+              onOk: () => ctl.cancel(),
+            })} />
           <View style={s.grow} />
           <IconButton icon={IconZoomOut} label="Zoom out" tint={color.t1} onPress={() => ctl.zoomBy(0.5)} />
           <IconButton icon={IconFit} label="Fit" tint={color.t1} onPress={() => ctl.fitView()} />
           <IconButton icon={IconZoomIn} label="Zoom in" tint={color.t1} onPress={() => ctl.zoomBy(2)} />
         </View>
+        {cancelWhy ? <Text style={s.hint} testID="cancel-edits-why">{cancelWhy}</Text> : null}
       </View>
 
       <View style={s.section}>

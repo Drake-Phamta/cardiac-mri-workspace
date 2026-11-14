@@ -4,7 +4,7 @@
 // message and the colour key. It also takes the touches: one finger paints, two fingers zoom and pan. What a touch
 // does is decided in reviewScreen.mjs (ctl.touch); this file only forwards touches and draws ctl's state.
 
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Image, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
@@ -83,9 +83,20 @@ function Legend() {
   );
 }
 
+// How long a message about something that went well ("Saved · version 2") stays over the picture. A refusal stays until
+// it is tapped, because it has to be read.
+export const NOTICE_MS = 4000;
+
 // onStatus: opens the review sheet, where the status is changed.
 export default function ReviewCanvas({ ctl, st, onStatus }) {
   const ref = useRef(null);
+  // A message with no words is not shown: never an empty box over the picture.
+  const notice = st.notice && st.notice.text ? st.notice : null;
+  useEffect(() => {
+    if (!notice || notice.kind === 'refused') return undefined;
+    const timer = setTimeout(() => ctl.dismissNotice(), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice, ctl]);
   const origin = useRef({ x: 0, y: 0 });
   const points = (evt) => evt.nativeEvent.touches.map((t) => ({ x: t.pageX - origin.current.x, y: t.pageY - origin.current.y }));
   const responder = useMemo(() => PanResponder.create({
@@ -203,10 +214,10 @@ export default function ReviewCanvas({ ctl, st, onStatus }) {
       {/* Bottom left, over the picture: what the last action did (tap to dismiss it), then the colour key. A message
           appearing never changes the size of the canvas, so it never changes the zoom. */}
       <View style={s.bottom} pointerEvents="box-none">
-        {st.notice ? (
+        {notice ? (
           <TouchableOpacity style={s.notice} onPress={() => ctl.dismissNotice()} accessibilityRole="button"
-            accessibilityHint="Dismisses this message">
-            <Notice notice={st.notice} />
+            accessibilityLiveRegion="polite" accessibilityHint="Dismisses this message" testID="canvas-notice">
+            <Notice notice={notice} />
           </TouchableOpacity>
         ) : null}
         <Legend />
