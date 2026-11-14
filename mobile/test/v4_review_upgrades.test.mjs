@@ -17,6 +17,7 @@ import { drive, patchedClient } from './_v4_drive.mjs';
 
 const contractJson = readContractJson();
 const bundle = generatedBundleJson();
+const RUN = bundle.scenarios.analysis_run_get.default.response.data;
 const W = 1080;
 const H = 1440;
 
@@ -35,6 +36,12 @@ async function readyScreen(params = { runId: 'RUN_0043', caseId: 'CASE_0043', va
 // Canvas point at the centre of source pixel (x, y) under the fit transform.
 function at(x, y) {
   const t = fitTransform(W, H, 576, 576);
+  return { x: t.panX + (x + 0.5) * t.zoom, y: t.panY + (y + 0.5) * t.zoom };
+}
+
+// Canvas point at the centre of source pixel (x, y) under the transform the screen holds now (zoomed or not).
+function atNow(ctl, x, y) {
+  const t = ctl.getState().transform;
   return { x: t.panX + (x + 0.5) * t.zoom, y: t.panY + (y + 0.5) * t.zoom };
 }
 
@@ -223,4 +230,68 @@ test('RU3 pressing Source while a stroke is under way rolls the stroke back', as
   ctl.touch.release();
   ctl.holdSource(false);
   assert.equal(ctl.getState().brush.undoDepth, 0);
+});
+
+test('RU10 PR-FIND-01: the run decides the experiment a finding made from the review names', async () => {
+  const ctl = await readyScreen();
+  assert.equal(ctl.getState().target.experimentId, RUN.experiment_id, 'the run answered with its experiment');
+  assert.ok(RUN.experiment_id, 'the generated run names one');
+
+  // a route that carries an experiment is the fallback when the run does not say
+  const runtime = fixtureRuntime();
+  const bare = { ...runtime.client, call: async (id, p, o) => {
+    const view = await runtime.client.call(id, p, o);
+    return id === 'analysis_run_get' && view.data ? { ...view, data: { ...view.data, experiment_id: null } } : view;
+  } };
+  const ctl2 = createReviewScreen({ runtime: { ...runtime, client: bare }, params: { runId: 'RUN_0043', caseId: 'CASE_0043', variant: 'RAW', experimentId: 'EXP_FROM_ROUTE' } });
+  ctl2.setViewport(W, H);
+  await ctl2.start();
+  await drive(ctl2, bare);
+  assert.equal(ctl2.getState().target.experimentId, 'EXP_FROM_ROUTE');
+});
+
+test('RU11 B7: Save keeps the zoom and the pan, and leaves no undo step', async () => {
+  const ctl = await readyScreen();
+  ctl.zoomBy(2);
+  const zoomed = ctl.getState().transform;
+  assert.ok(zoomed.zoom > fitTransform(W, H, 576, 576).zoom, 'zoomed in');
+  ctl.touch.grant([atNow(ctl, 380, 276)]);
+  ctl.touch.release();
+  assert.equal(ctl.getState().brush.canUndo, true, 'a stroke is an undo step');
+
+  // the notice that appears after Save makes the canvas a little shorter: the screen reports the new size
+  const s = await ctl.save();
+  assert.equal(s.notice.kind, 'saved');
+  ctl.setViewport(W, H - 60);
+  const after = ctl.getState().transform;
+  assert.deepEqual({ zoom: after.zoom, panX: after.panX, panY: after.panY }, { zoom: zoomed.zoom, panX: zoomed.panX, panY: zoomed.panY },
+    'the view is what it was before Save');
+
+  assert.equal(s.brush.canUndo, false, 'the saved stroke is not an undo step any more');
+  assert.equal(s.brush.canRedo, false);
+  assert.equal(s.brush.undoDepth, 0);
+  ctl.undo();
+  assert.equal(ctl.getState().slice.maskState, MASK_STATE.SAVED, 'Undo does nothing to the saved slice');
+
+  // a stroke after the save is an undo step again, and undoing it returns to the saved version
+  ctl.touch.grant([atNow(ctl, 450, 300)]);
+  ctl.touch.release();
+  assert.equal(ctl.getState().brush.canUndo, true);
+  ctl.undo();
+  assert.equal(ctl.getState().slice.maskState, MASK_STATE.SAVED);
+});
+
+test('RU12 B7: a canvas that changes size refits a view that was still "fit", and keeps one the user changed', async () => {
+  const ctl = await readyScreen();
+  ctl.setViewport(W, H - 200);
+  const fit = fitTransform(W, H - 200, 576, 576);
+  assert.deepEqual({ zoom: ctl.getState().transform.zoom, panX: ctl.getState().transform.panX, panY: ctl.getState().transform.panY },
+    { zoom: fit.zoom, panX: fit.panX, panY: fit.panY }, 'still fit: fitted to the new size');
+
+  ctl.zoomBy(2);
+  const zoomed = ctl.getState().transform;
+  ctl.setViewport(W, H);
+  assert.equal(ctl.getState().transform.zoom, zoomed.zoom, 'zoomed by the user: left alone');
+  ctl.fitView();
+  assert.equal(ctl.getState().transform.zoom, fitTransform(W, H, 576, 576).zoom, 'Fit works as before');
 });

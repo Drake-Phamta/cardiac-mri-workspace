@@ -468,14 +468,20 @@ const WRITES = new Set(['review_patch', 'working_mask_put', 'review_commit']);
   check('V4-15', next.view.state === STATE.SUCCESS && calls.map((c) => `${c.endpointId}${c.body?.slice_index ?? ''}`).join(',') === 'working_mask_put45,review_commit'
     && next.reviewedMasks.length === first.reviewedMasks.length + 1 && next.lastCommit.reviewed_mask_id === 'REVIEWED_MASK_TEST_2',
   'a real edit after a save sends ONLY the changed slice (45), and commits the next version');
-  // Undoing that edit again differs from the commit, so it is a real change to save; once saved, nothing is left.
-  s.undo();
+  // A save leaves no undo steps (B7): undoing a saved stroke would change the version on screen without saving it.
+  check('V4-15', !s.state().canUndo && !s.state().canRedo && s.undo() === null && s.state().maskState === MASK_STATE.SAVED,
+    'after a save the undo and redo history is empty: nothing to undo, and the slice stays SAVED');
+  // Painting the erased pixels back differs from the commit, so it is a real change to save; once saved, nothing is left.
+  s.setTool(TOOL.ADD);
+  s.beginStroke(45);
+  s.sample(305.5, 282.5, { zoom: 1, panX: 0, panY: 0 });
+  s.endStroke();
   const u = sent.length;
   const undone = await model.saveCorrection(s);
   const again2 = await model.saveCorrection(s);
   check('V4-15', s.state().maskState === MASK_STATE.SAVED && undone.view.state === STATE.SUCCESS
     && again2.rejection?.code === 'NOTHING_TO_SAVE' && sent.slice(u).filter((c) => c.endpointId === 'review_commit').length === 1,
-  'undoing a committed edit is a change (one more version); saving again straight after is NOTHING_TO_SAVE');
+  'painting a committed edit back is a change (one more version); saving again straight after is NOTHING_TO_SAVE');
 }
 
 // V4-16 (QA-063 N-4): continuing a review that is already CORRECTED.

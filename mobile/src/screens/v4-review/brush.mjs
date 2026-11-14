@@ -382,7 +382,11 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
     settle();
     const snapshot = new Map(loaded().map((z) => [z, Uint8Array.from(working[z])]));
     const entries = slicesToUpload().map((z) => exportEntry(z, snapshot.get(z), nx, ny));
-    return Object.freeze({ source: identity, entries: Object.freeze(entries), snapshot });
+    return Object.freeze({
+      source: identity, entries: Object.freeze(entries), snapshot,
+      // how many steps the history held: what the save contains, and so what a successful save may forget
+      undoDepth: history.undo.length, redoDepth: history.redo.length,
+    });
   }
 
   function markUploaded(z) {
@@ -394,6 +398,12 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
     for (const [z, bytes] of prepared.snapshot) saved[z] = bytes;
     // The commit consumed the server's working copies and is now the version the next edit continues from.
     uploaded.clear();
+    // The saved strokes are no longer steps to undo: undoing one would change the saved version on screen without
+    // saving it. Steps added or undone while the save was in flight are not part of it, so then nothing is dropped.
+    if (history.undo.length === prepared.undoDepth && history.redo.length === prepared.redoDepth) {
+      history.undo.length = 0;
+      history.redo.length = 0;
+    }
     if (typeof commit.reviewedMaskId === 'string' && commit.reviewedMaskId !== '') baseId = commit.reviewedMaskId;
     lastSave = Object.freeze({ ...commit, slices: Object.freeze(prepared.entries.map((e) => e.sliceIndex)) });
     return lastSave;

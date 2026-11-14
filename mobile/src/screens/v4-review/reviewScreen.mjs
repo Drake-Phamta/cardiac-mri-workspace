@@ -164,7 +164,11 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     const sourceMaskId = variant === PREDICTION_VARIANT.RAW
       ? run.data.raw_prediction_artifact_id : run.data.processed_prediction_artifact_id;
     if (!sourceMaskId) return block(emptyUnavailable('ARTIFACT_NOT_FOUND', [RECOVERY.BACK]));
-    target = Object.freeze({ runId: params.runId, caseId: params.caseId || run.data.case_id, variant, sourceMaskId });
+    // The experiment is the run's own, so a finding made from this screen names it (PR-FIND-01).
+    target = Object.freeze({
+      runId: params.runId, caseId: params.caseId || run.data.case_id, variant, sourceMaskId,
+      experimentId: run.data.experiment_id || params.experimentId || null,
+    });
 
     // Step 3: the review. review.open() does its own reads: the sequence ends in a POST and
     // each step needs the answer before it.
@@ -609,11 +613,16 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     // Read the history again (its Retry / Refresh).
     retryHistory: () => act(() => { history = null; }),
     save,
+    // The canvas changed size (first layout, a banner above it, the keyboard). A view that was still "fit" is
+    // fitted again; a view the user zoomed or panned stays as it is (B7), only the fit it clamps against is new.
     setViewport(width, height) {
       if (!(width > 0 && height > 0)) return;
       if (viewport && viewport.width === width && viewport.height === height) return;
+      const wasFit = !transform || !fit
+        || (transform.zoom === fit.zoom && transform.panX === fit.panX && transform.panY === fit.panY);
       viewport = { width, height };
-      fitView();
+      if (wasFit) fitView();
+      else if (shape) fit = fitTransform(width, height, shape[0], shape[1]);
       emit();
     },
     zoomBy(factor) {
