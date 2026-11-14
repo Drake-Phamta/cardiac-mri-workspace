@@ -1,13 +1,8 @@
-// How V4 writes a slice for people. The API and the code count slices from 0 (z = 44); a person counts from 1,
-// so the slice with z = 44 of 88 is "45 / 88". Same output as the shared slice formatter V1 is adding
-// (B5): when that lands in the shell, replace sliceNumber and sliceOf here with it.
+// How V4 writes things for people. SCR-06 numbers a slice with the shared formatter (lib/sliceNumber.mjs: "45 / 88").
+// That one needs the number of slices. A finding row and a history row know only the slice (z = 44), so they say
+// "slice 45" with this: the same counting from 1, no total.
 
 export const sliceNumber = (index) => (Number.isInteger(index) ? index + 1 : null);
-
-// "45 / 88"; "- / -" while the slice or the number of slices is not known.
-export function sliceOf(index, total) {
-  return Number.isInteger(index) && Number.isInteger(total) ? `${index + 1} / ${total}` : '- / -';
-}
 
 // A review status in words, for tags and notices: ACCEPTED -> "Accepted", NOT_REVIEWED -> "Not reviewed".
 const STATUS_WORD = Object.freeze({

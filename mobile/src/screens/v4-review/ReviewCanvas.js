@@ -1,17 +1,28 @@
-// The picture on SCR-06: the MRI slice, the source prediction's edge, the edits, the brush ring, and the small glass
-// chips over it (the slice's state, what the finger is painting, loading and error messages, the colour key).
-// It also takes the touches: one finger paints, two fingers zoom and pan. What a touch does is decided in
-// reviewScreen.mjs (ctl.touch); this file only forwards touches and draws ctl's state.
+// The picture on SCR-06, full bleed under the shell's floating app bar: the MRI slice, the source prediction's edge,
+// the edits and the brush ring; over it the top scrim, the corner annotations (the review's status, the slice's edit
+// state), glass chips (what the finger is painting, loading and error messages) and, along the bottom, the last
+// message and the colour key. It also takes the touches: one finger paints, two fingers zoom and pan. What a touch
+// does is decided in reviewScreen.mjs (ctl.touch); this file only forwards touches and draws ctl's state.
 
 import React, { useCallback, useMemo, useRef } from 'react';
 import { Image, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
 import { runsToPath } from '../../lib/mask.mjs';
-import { Button } from '../../components/Controls';
-import { color, errorClass, HAIRLINE, overlay, radius, space, type } from '../../components/theme';
+import { Button, Tag } from '../../components/Controls';
+import { TopScrim } from '../../components/Floating';
+import { IconChevronDown } from '../../components/icons';
+import { color, errorClass, HAIRLINE, MIN_TOUCH, overlay, radius, size, space, type } from '../../components/theme';
+import { statusWord } from './format.mjs';
 import Notice from './Notice';
 import { MASK_STATE, PIXELS, TOOL } from './reviewScreen.mjs';
+
+// The bottom panel's height without the gesture inset (the app's SafeAreaView keeps that free): 16 + the slice row
+// 48 + 8 + the size row 48 + 16 + the hairline. The picture is fitted between the bar above and this panel.
+export const PANEL_HEIGHT = 137;
+export const INSETS = Object.freeze({ top: size.appBar, bottom: PANEL_HEIGHT });
+// The corner annotations sit under the floating bar, as in the mockup.
+const CORNER_TOP = size.appBar + space.s;
 
 // The layers. The source prediction is drawn as the viewer draws a prediction (orange outline on a dark halo). Edits
 // are filled: a saved correction in violet, an unsaved add in green and an unsaved erase in pink (never a red /
@@ -45,7 +56,7 @@ function Runs({ runs, fill, opacity = 1 }) {
   return runs.map((r, i) => <Rect key={i} x={r.x} y={r.y} width={r.len} height={1} fill={fill} opacity={opacity} />);
 }
 
-// A glass chip over the image. It never reaches the image's edge: the row it sits in is inset and the text is cut.
+// A glass chip over the image; its text is cut to one line, so it never reaches past the picture's edge.
 function GlassChip({ text, tint = color.t1, testID, accessibilityLabel }) {
   return (
     <View style={s.chip} accessibilityLabel={accessibilityLabel} testID={testID}>
@@ -54,8 +65,8 @@ function GlassChip({ text, tint = color.t1, testID, accessibilityLabel }) {
   );
 }
 
-// The colour key along the bottom edge: a swatch and a word for each layer.
-export function Legend() {
+// The colour key: a swatch and a word for each layer.
+function Legend() {
   const item = (fill, label, line = false) => (
     <View style={s.legendItem} key={label}>
       <View style={[s.swatch, line ? { borderColor: fill, borderWidth: 2 } : { backgroundColor: fill }]} />
@@ -72,7 +83,8 @@ export function Legend() {
   );
 }
 
-export default function ReviewCanvas({ ctl, st }) {
+// onStatus: opens the review sheet, where the status is changed.
+export default function ReviewCanvas({ ctl, st, onStatus }) {
   const ref = useRef(null);
   const origin = useRef({ x: 0, y: 0 });
   const points = (evt) => evt.nativeEvent.touches.map((t) => ({ x: t.pageX - origin.current.x, y: t.pageY - origin.current.y }));
@@ -89,7 +101,7 @@ export default function ReviewCanvas({ ctl, st }) {
 
   const onLayout = useCallback((e) => {
     const { width, height } = e.nativeEvent.layout;
-    ctl.setViewport(width, height);
+    ctl.setViewport(width, height, INSETS);
     // Touches arrive in page coordinates whichever child they land on, so keep the canvas origin.
     if (ref.current) ref.current.measure((x, y, w, h, px, py) => { origin.current = { x: px, y: py }; });
   }, [ctl]);
@@ -100,12 +112,11 @@ export default function ReviewCanvas({ ctl, st }) {
   const [nx, ny] = st.shape || [0, 0];
   const px = st.slice && st.slice.pixels;
   const word = st.slice && st.slice.maskState ? STATE_WORD[st.slice.maskState] : null;
-  // While Source is held the chip says what is shown instead of the slice's state.
-  const stateText = word && st.sourceOnly ? 'Source only — release to see your edits' : word;
+  // While Source is held the corner says what is shown instead of the slice's state.
+  const editsText = word && st.sourceOnly ? 'Source only' : word;
+  const unsaved = st.slice && st.slice.maskState === MASK_STATE.UNSAVED && !st.sourceOnly;
   const mri = st.slice ? st.slice.mriUri : null;
-  const painting = st.ring
-    ? `${st.brush.tool === TOOL.ERASE ? 'Erase' : 'Add'} · ${st.brushPx} px`
-    : null;
+  const stamp = st.ring ? `${st.brush.tool === TOOL.ERASE ? 'Erase' : 'Add'} · ${st.brushPx} px` : null;
   return (
     <View style={s.canvas} ref={ref} collapsable={false} onLayout={onLayout} {...responder.panHandlers}>
       {t && mri && (
@@ -150,23 +161,32 @@ export default function ReviewCanvas({ ctl, st }) {
         </Svg>
       )}
 
-      <View style={s.top} pointerEvents="none">
-        <View style={s.topLeft}>
-          {stateText ? (
-            <GlassChip text={stateText} tint={st.slice.maskState === MASK_STATE.UNSAVED && !st.sourceOnly ? color.warn : color.t1}
-              testID="mask-state" />
-          ) : null}
-          {px && px.kind === PIXELS.SYNTHETIC && (
-            <GlassChip text="Synthetic stand-in: fixture mode has no pixels. Not a prediction, not patient data." tint={color.warn} />
-          )}
-          {px && px.kind === PIXELS.SERVED && !mri && st.slice.mriReason && (
-            <GlassChip text="The MRI image could not be loaded; the masks are drawn on a dark background." tint={color.t2} />
-          )}
-        </View>
+      {/* The scrim under the floating app bar: above the picture, below the annotations. */}
+      <TopScrim />
+
+      {/* Top left: the review's status as a tag (it opens the review sheet). Top right: the slice's edit state. */}
+      <TouchableOpacity style={s.statusBtn} onPress={onStatus} accessibilityRole="button"
+        accessibilityLabel={`Review: ${statusWord(st.review.status)}. Open the review.`} testID="review-status">
+        <View><Tag label={statusWord(st.review.status)} tone={st.review.status === 'FLAGGED' ? 'warn' : 'neutral'} /></View>
+        <IconChevronDown size={14} strokeWidth={2} color={color.t2} />
+      </TouchableOpacity>
+      <View style={s.cornerRight} pointerEvents="none">
+        <Text style={[s.cornerLabel, s.right]}>Edits</Text>
+        {editsText ? (
+          <Text style={[s.cornerValue, s.right, unsaved && s.warn]} numberOfLines={1} testID="mask-state">{editsText}</Text>
+        ) : null}
+      </View>
+
+      <View style={s.chips} pointerEvents="none">
+        {px && px.kind === PIXELS.SYNTHETIC && (
+          <GlassChip text="Synthetic stand-in: fixture mode has no pixels. Not a prediction, not patient data." tint={color.warn} />
+        )}
+        {px && px.kind === PIXELS.SERVED && !mri && st.slice.mriReason && (
+          <GlassChip text="The MRI image could not be loaded; the masks are drawn on a dark background." tint={color.t2} />
+        )}
         {/* A finger hides the ring when zoomed out, so the stamp is also said in words; the pixel is for a screen reader. */}
-        {painting ? (
-          <GlassChip text={painting} testID="painting"
-            accessibilityLabel={`${painting} wide, at x ${st.ring.x}, y ${st.ring.y}`} />
+        {stamp ? (
+          <GlassChip text={stamp} testID="painting" accessibilityLabel={`${stamp} wide, at x ${st.ring.x}, y ${st.ring.y}`} />
         ) : null}
       </View>
 
@@ -179,8 +199,9 @@ export default function ReviewCanvas({ ctl, st }) {
           {px.retryable && <Button label="Retry slice" variant="secondary" onPress={() => ctl.retrySlice()} />}
         </View>
       )}
-      {/* Along the bottom edge: what the last action did (tap to dismiss it), then the colour key. Over the
-          picture, so a message appearing never changes the size of the canvas (and so never the zoom). */}
+
+      {/* Bottom left, over the picture: what the last action did (tap to dismiss it), then the colour key. A message
+          appearing never changes the size of the canvas, so it never changes the zoom. */}
       <View style={s.bottom} pointerEvents="box-none">
         {st.notice ? (
           <TouchableOpacity style={s.notice} onPress={() => ctl.dismissNotice()} accessibilityRole="button"
@@ -194,13 +215,17 @@ export default function ReviewCanvas({ ctl, st }) {
   );
 }
 
+const shadow = { textShadowColor: '#000000', textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } };
+
 const s = StyleSheet.create({
-  canvas: { flex: 1, backgroundColor: color.viewer, overflow: 'hidden', minHeight: 240 },
-  top: {
-    position: 'absolute', top: space.s, left: space.s, right: space.s,
-    flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: space.s,
-  },
-  topLeft: { flexShrink: 1, gap: space.xs, alignItems: 'flex-start' },
+  canvas: { flex: 1, backgroundColor: color.viewer, overflow: 'hidden' },
+  statusBtn: { position: 'absolute', top: size.appBar, left: space.l, minHeight: MIN_TOUCH, flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  cornerRight: { position: 'absolute', top: CORNER_TOP, right: space.l, maxWidth: '55%' },
+  cornerLabel: { ...type.caption, color: color.t2, ...shadow },
+  cornerValue: { ...type.caption, fontWeight: '500', color: color.t1, ...shadow },
+  right: { textAlign: 'right' },
+  warn: { color: color.warn },
+  chips: { position: 'absolute', top: CORNER_TOP + 2 * MIN_TOUCH - space.s, left: space.l, right: space.l, gap: space.xs, alignItems: 'flex-end' },
   chip: {
     maxWidth: '100%', paddingHorizontal: space.s, paddingVertical: space.xs, borderRadius: radius.s,
     backgroundColor: color.glass, borderWidth: HAIRLINE, borderColor: color.glassEdge,
@@ -209,9 +234,13 @@ const s = StyleSheet.create({
   message: { ...type.body, color: color.t1, position: 'absolute', top: '45%', left: space.l, right: space.l, textAlign: 'center' },
   messageBox: { position: 'absolute', top: '30%', left: space.l, right: space.l, alignItems: 'center', gap: space.s },
   messageT: { ...type.body, color: color.t1, textAlign: 'center' },
-  bottom: { position: 'absolute', left: space.s, right: space.s, bottom: space.s, gap: space.s },
+  // clear of the tool column (56 dp wide, 16 dp from the right edge) and sitting on the bottom panel
+  bottom: {
+    position: 'absolute', left: space.l, right: space.l + size.toolbar + space.s, bottom: PANEL_HEIGHT + space.l, gap: space.s,
+    alignItems: 'flex-start',
+  },
   notice: {
-    paddingHorizontal: space.m, paddingVertical: space.s, borderRadius: radius.m, minHeight: 48, justifyContent: 'center',
+    paddingHorizontal: space.m, paddingVertical: space.s, borderRadius: radius.m, minHeight: MIN_TOUCH, justifyContent: 'center',
     backgroundColor: color.glass, borderWidth: HAIRLINE, borderColor: color.glassEdge,
   },
   legend: {

@@ -1,26 +1,30 @@
-// SCR-06 Review / Correction, Direction A: the picture with the source prediction's edge and the edits (ReviewCanvas),
-// a slice bar above it, the drawing tools (ReviewTools) and the review (ReviewPanels) under it, Save at the bottom.
+// SCR-06 Review / Correction, Direction A "Clinical viewer": the picture fills the screen under the shell's floating
+// app bar (case, "Raw prediction", Info, "more"); over it the review's status as a tag, the drawing tools as a
+// column, and the bottom panel (Slice 45 / 88, Reset, Save, brush size). Ids, revisions and checksums go to the
+// Details sheet behind Info; the review itself (status, history) is a sheet behind the status tag and "more".
 // The logic is in reviewScreen.mjs; this file fetches what the controller asks for (the readers), keeps the leave
-// guard, and puts the parts together. Ids, revisions and checksums are not on the page: the Details sheet has them.
+// guard, tells the shell what to show in its bar (nav.setContext) and puts the parts together.
 
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { RECOVERY, STATE } from '../../api/states.mjs';
 import { decodeMaskPng } from '../../lib/maskPng';
+import { sliceParts } from '../../lib/sliceNumber.mjs';
 import { useCall } from '../../api/RuntimeContext';
-import { Button, IconButton } from '../../components/Controls';
-import DetailsSheet from '../../components/DetailsSheet';
-import { IconInfo, IconStepBack, IconStepForward } from '../../components/icons';
+import { Button } from '../../components/Controls';
+import { Sheet } from '../../components/DetailsSheet';
 import StateView, { StatePanel } from '../../components/StateView';
-import { color, HAIRLINE, space, type } from '../../components/theme';
+import { color, radius, size, space, type } from '../../components/theme';
+import { CHROME } from '../../navigation/routes.mjs';
 import confirm from './confirm';
-import { sliceNumber, statusWord } from './format.mjs';
-import ReviewCanvas from './ReviewCanvas';
+import { statusWord } from './format.mjs';
+import ReviewCanvas, { PANEL_HEIGHT } from './ReviewCanvas';
 import { reviewDetailSections } from './reviewDetails.mjs';
-import ReviewPanels from './ReviewPanels';
+import ReviewPanel from './ReviewPanel';
+import ReviewSheetBody from './ReviewPanels';
 import { createReviewScreen, PHASE } from './reviewScreen.mjs';
-import ReviewTools from './ReviewTools';
+import ToolColumn from './ReviewTools';
 
 // The readers draw nothing: each fetches what the controller asks for and hands the answer back.
 // They are keyed by what they fetch, so an answer can never be handed in for the wrong slice.
@@ -51,32 +55,14 @@ function SliceReader({ ctl, client, want }) {
   return null;
 }
 
-// The review's history, read only while the history is open (review_history_list, contract 1.2.0).
+// The review's history, read only while the review sheet is open (review_history_list, contract 1.2.0).
 function HistoryReader({ ctl, client, want }) {
   const { view } = useCall(client, 'review_history_list', { review_id: want.reviewId });
   useEffect(() => { if (view.state !== STATE.LOADING) ctl.provideHistory(want.revision, view); }, [view, ctl, want.revision]);
   return null;
 }
 
-// Above the picture: the slice, with a button on each side (B4: nothing else shares this row, so no text can push the
-// Next button off the screen), and Details at the right.
-function SliceBar({ ctl, st, onDetails }) {
-  const busy = Boolean(st.busy);
-  return (
-    <View style={s.bar}>
-      <View style={s.nav} testID="slice-nav">
-        <IconButton icon={IconStepBack} label="Previous slice" tint={color.t1}
-          disabled={st.slice.index <= 0 || busy} onPress={() => ctl.prevSlice()} />
-        <Text style={s.readout} testID="slice-readout">
-          Slice <Text style={s.readoutN}>{sliceNumber(st.slice.index)}</Text> / {st.slice.total}
-        </Text>
-        <IconButton icon={IconStepForward} label="Next slice" tint={color.t1}
-          disabled={st.slice.index >= st.slice.total - 1 || busy} onPress={() => ctl.nextSlice()} />
-      </View>
-      <IconButton icon={IconInfo} label="Details" onPress={onDetails} testID="review-details" />
-    </View>
-  );
-}
+const VARIANT_WORD = Object.freeze({ RAW: 'Raw', PROCESSED: 'Processed' });
 
 export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   // One AbortController per screen instance: unmounting aborts a byte fetch still in flight.
@@ -87,11 +73,17 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   );
   const client = runtime.client;
   const [, tick] = useReducer((n) => n + 1, 0);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   useEffect(() => ctl.subscribe(tick), [ctl]);
   useEffect(() => { ctl.start(); }, [ctl]);
   useEffect(() => () => { if (life) life.abort(); }, [life]);
   const st = ctl.getState();
+  const ready = st.phase === PHASE.READY;
+
+  // The history is read only while the review sheet is open.
+  useEffect(() => {
+    if (ready && ctl.getState().history.open !== reviewOpen) ctl.toggleHistory();
+  }, [ready, reviewOpen, ctl]);
 
   // A covered screen unmounts in this navigator, so leaving would drop unsaved edits.
   // While a slice is unsaved, every way off the screen (Back, Android back, a tab, a push) asks first.
@@ -106,6 +98,27 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
       ], { cancelable: true, onDismiss: () => resolve(false) });
     }));
   }, [guarded, st.canLeave, nav, ctl]);
+
+  // What the shell's floating app bar and Details sheet show. The bar names the case and the prediction, never a run
+  // id; the ids, revisions and checksums are the Details sections. The shell compares this report shallowly, so the
+  // sections and the "more" button are memoized.
+  const openReview = useCallback(() => setReviewOpen(true), []);
+  const overflow = useMemo(() => (ready ? { label: 'Review: status, history, edits and view', onPress: openReview } : null), [ready, openReview]);
+  const sections = ready ? reviewDetailSections(st) : [];
+  const sectionsKey = JSON.stringify(sections);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const details = useMemo(() => sections, [sectionsKey]);
+  const caseId = (st.target && st.target.caseId) || params.caseId || null;
+  const variant = (st.target && st.target.variant) || params.variant || null;
+  let subtitle = 'Opening the review';
+  if (st.phase === PHASE.CHOOSE_VARIANT) subtitle = 'Choose a prediction';
+  else if (st.phase === PHASE.BLOCKED) subtitle = 'Review not available';
+  else if (ready) subtitle = `${VARIANT_WORD[variant] || variant} prediction · review`;
+  useEffect(() => {
+    if (typeof nav.setContext !== 'function') return;
+    nav.setContext({ title: caseId || 'Review / Correction', subtitle, overflow, details });
+  }, [nav, caseId, subtitle, overflow, details]);
+  useEffect(() => () => { if (typeof nav.setContext === 'function') nav.setContext(null); }, [nav]);
 
   const onAction = useCallback((id) => {
     if (id === RECOVERY.BACK) {
@@ -138,12 +151,12 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
       )}
     </>
   );
-  if (st.phase !== PHASE.READY) {
+  if (!ready) {
     return (
-      <>
+      <View style={s.underBar}>
         {readers}
         <StateView view={st.blockedView} what="the review" onAction={onAction} />
-      </>
+      </View>
     );
   }
 
@@ -154,70 +167,54 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   const askSave = () => {
     const lines = [
       `Source: ${src.variant} prediction ${src.maskId}${src.synthetic ? ' — synthetic stand-in (fixture mode)' : ''}`,
-      `Slice: ${b.unsavedSlices.map(sliceNumber).join(', ')}`,
+      `Slice: ${b.unsavedSlices.map((z) => sliceParts(z, st.slice.total).current).join(', ')}`,
       `Review: ${statusWord(r.status)} to Corrected. This saves a new version; the source prediction is never changed.`,
     ];
     if (r.status === 'ACCEPTED') lines.push('This review was Accepted; saving a correction moves it to Corrected.');
     confirm('Save correction?', lines.join('\n'), () => ctl.save({ confirmed: r.status === 'ACCEPTED' }));
   };
-  const newFinding = () => nav.push('SCR-08', {
-    caseId: st.target.caseId, runId: st.target.runId, variant: st.target.variant, sliceIndex: st.slice.index,
-    experimentId: st.target.experimentId,
-  }, {
-    // Back reopens this review on the variant and slice that were on screen.
-    caseId: st.target.caseId, variant: st.target.variant, sliceIndex: st.slice.index,
-  });
+  const newFinding = () => {
+    setReviewOpen(false);
+    nav.push('SCR-08', {
+      caseId: st.target.caseId, runId: st.target.runId, variant: st.target.variant, sliceIndex: st.slice.index,
+      experimentId: st.target.experimentId,
+    }, {
+      // Back reopens this review on the variant and slice that were on screen.
+      caseId: st.target.caseId, variant: st.target.variant, sliceIndex: st.slice.index,
+    });
+  };
 
   return (
     <View style={s.root}>
       {readers}
-      <SliceBar ctl={ctl} st={st} onDetails={() => setDetailsOpen(true)} />
+      <ReviewCanvas ctl={ctl} st={st} onStatus={openReview} />
       {r.view.state !== STATE.SUCCESS && (
         <View style={s.banner}><StatePanel view={r.view} what="the review" onAction={onAction} compact /></View>
       )}
+      <ToolColumn ctl={ctl} st={st} style={s.tools} />
+      <ReviewPanel ctl={ctl} st={st} onSave={askSave} />
 
-      <ReviewCanvas ctl={ctl} st={st} />
-
-      <ScrollView style={s.tools} contentContainerStyle={s.toolsIn}>
-        <ReviewTools ctl={ctl} st={st} />
-        {b.baseId && (
-          <Text style={s.hint} testID="continuing">
-            Continuing from your last saved version. Reset goes back to the original {src.variant} prediction.
-          </Text>
-        )}
-        <ReviewPanels ctl={ctl} st={st} guarded={guarded} onNewFinding={newFinding} />
-      </ScrollView>
-
-      <View style={s.footer}>
-        <Button label="Cancel edits" variant="secondary" disabled={!st.canEdit || b.unsavedSlices.length === 0}
-          onPress={() => confirm('Discard unsaved edits?', 'The working mask goes back to the last save (or the source).', () => ctl.cancel())} />
-        <Button label={st.busy === 'saving' ? 'Saving…' : 'Save'} disabled={!st.canSave} onPress={askSave} testID="save" />
-      </View>
-      {!guarded && !st.canLeave && <Text style={s.footHint}>{st.leaveBlockedReason}</Text>}
-
-      <DetailsSheet visible={detailsOpen} onClose={() => setDetailsOpen(false)} title="Review details"
-        sections={detailsOpen ? reviewDetailSections(st) : []} testID="review-details-sheet" />
+      <Sheet visible={reviewOpen} onClose={() => setReviewOpen(false)} title="Review" testID="review-sheet">
+        <ReviewSheetBody ctl={ctl} st={st} guarded={guarded} onNewFinding={newFinding} />
+      </Sheet>
     </View>
   );
 }
 
+// The shell draws the app bar over this screen (viewer chrome) and hides the tab bar.
+ReviewCorrectionScreen.chrome = CHROME.VIEWER;
+
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.bg },
-  pad: { flex: 1, padding: space.l, gap: space.m, backgroundColor: color.bg },
+  root: { flex: 1, backgroundColor: color.viewer },
+  // the shell's floating bar covers the top 56 dp of a viewer-chrome screen
+  underBar: { flex: 1, paddingTop: size.appBar, backgroundColor: color.bg },
+  pad: { flex: 1, paddingTop: size.appBar + space.l, paddingHorizontal: space.l, gap: space.m, backgroundColor: color.bg },
   h1: { ...type.screenTitle, color: color.t1 },
   body: { ...type.body, color: color.t2 },
   stack: { gap: space.s, marginTop: space.s },
-  bar: { height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: space.xs, paddingRight: space.xs },
-  nav: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
-  readout: { ...type.body, color: color.t2, fontVariant: ['tabular-nums'], minWidth: 88, textAlign: 'center' },
-  readoutN: { ...type.readout, color: color.t1 },
-  banner: { paddingHorizontal: space.l, paddingBottom: space.s },
-  tools: { flexGrow: 0, maxHeight: 250, borderTopWidth: HAIRLINE, borderColor: color.hair },
-  toolsIn: { padding: space.l, gap: space.m },
-  hint: { ...type.caption, color: color.t3 },
-  footer: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: space.l, paddingVertical: space.s,
-    borderTopWidth: HAIRLINE, borderColor: color.hair,
+  banner: {
+    position: 'absolute', left: space.l, right: space.l, top: size.appBar + 2 * 48, padding: space.m, borderRadius: radius.m,
+    backgroundColor: color.glassPanel,
   },
-  footHint: { ...type.caption, color: color.t2, paddingHorizontal: space.l, paddingBottom: space.s },
+  tools: { position: 'absolute', right: space.l, bottom: PANEL_HEIGHT + space.l },
 });

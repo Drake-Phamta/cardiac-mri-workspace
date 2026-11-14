@@ -308,7 +308,7 @@ test('RU13 the Details sheet holds what the page leaves out: ids, revision, the 
   assert.ok(lines.includes(`Review ${ctl.getState().review.reviewId}`));
   assert.ok(lines.includes('Status Not reviewed (revision 1)'));
   assert.ok(lines.includes(`Experiment ${RUN.experiment_id}`));
-  assert.ok(lines.includes('Slice 45 of 88 (z = 44)'));
+  assert.ok(lines.includes('Slice 45 / 88 · z 44'));
   assert.ok(lines.some((l) => /^Latest version /.test(l) || l === 'No version saved yet'));
   assert.ok(lines.some((l) => /^Revision \d+ · 2026-10-01 09:00 UTC · project-reviewer · Review opened$/.test(l)));
   assert.equal(new Set(lines).size, lines.length, 'no line repeats (the sheet keys its lines by their text)');
@@ -333,4 +333,29 @@ test('RU14 a message is dismissed by a tap, and a new stroke dismisses a finishe
   assert.equal(s.notice.kind, 'saved');
   other.dismissNotice();
   assert.equal(other.getState().notice, null, 'a tap on the message dismisses it');
+});
+
+test('RU15 the picture is fitted between the bar above and the panel below, and zooming turns around the middle of that area', async () => {
+  const runtime = fixtureRuntime();
+  const ctl = createReviewScreen({ runtime, params: { runId: 'RUN_0043', caseId: 'CASE_0043', variant: 'RAW' } });
+  ctl.setViewport(W, H, { top: 56, bottom: 137 });
+  await ctl.start();
+  await drive(ctl, runtime.client);
+  const t = ctl.getState().transform;
+  const free = H - 56 - 137;
+  assert.equal(t.zoom, Math.min(W / 576, free / 576), 'fitted into the free height, not the whole canvas');
+  assert.ok(t.panY >= 56 && t.panY + 576 * t.zoom <= H - 137, 'the whole picture is between the bar and the panel');
+  assert.ok(Math.abs((t.panY + 288 * t.zoom) - (56 + free / 2)) < 1e-6, 'and centred there');
+
+  const middle = { x: W / 2, y: 56 + free / 2 };
+  const under = (tr) => [(middle.x - tr.panX) / tr.zoom, (middle.y - tr.panY) / tr.zoom];
+  const before = under(t);
+  ctl.zoomBy(2);
+  const after = under(ctl.getState().transform);
+  assert.ok(Math.abs(before[0] - after[0]) < 1e-6 && Math.abs(before[1] - after[1]) < 1e-6, 'the pixel in the middle of the free area stays there');
+
+  ctl.setViewport(W, H, { top: 56, bottom: 200 }); // the panel grew: a zoomed view is left alone, only its fit changes
+  assert.equal(ctl.getState().transform.zoom, t.zoom * 2);
+  ctl.fitView();
+  assert.equal(ctl.getState().transform.zoom, Math.min(W / 576, (H - 56 - 200) / 576));
 });

@@ -4,16 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { detailLines, evidenceLine, whereLine } from '../src/screens/v4-review/findings.mjs';
-import { sliceNumber, sliceOf, statusWord } from '../src/screens/v4-review/format.mjs';
+import { formatSlice, sliceDetail } from '../src/lib/sliceNumber.mjs';
+import { sliceNumber, statusWord } from '../src/screens/v4-review/format.mjs';
 
-test('RV1 slices are counted from 1 for people: 45 / 88 is z = 44', () => {
+test('RV1 slices are counted from 1 for people: z = 44 is slice 45, and the shared formatter reads 45 / 88', () => {
   assert.equal(sliceNumber(44), 45);
   assert.equal(sliceNumber(null), null);
-  assert.equal(sliceOf(44, 88), '45 / 88');
-  assert.equal(sliceOf(0, 88), '1 / 88');
-  assert.equal(sliceOf(87, 88), '88 / 88');
-  assert.equal(sliceOf(null, 88), '- / -');
-  assert.equal(sliceOf(44, undefined), '- / -');
+  assert.equal(formatSlice(44, 88), '45 / 88');
+  assert.equal(sliceDetail(44, 88), 'Slice 45 / 88 · z 44');
   assert.equal(statusWord('NOT_REVIEWED'), 'Not reviewed');
   assert.equal(statusWord('CORRECTED'), 'Corrected');
   assert.equal(statusWord('SOMETHING_NEW'), 'SOMETHING_NEW', 'an unknown status is shown as it is');

@@ -208,6 +208,14 @@ export default function FindingsScreen({ runtime, nav, params }) {
   const refetch = list.refetch;
   const opened = openId ? st.items.find((e) => e.finding.findingId === openId) || null : null;
 
+  // The shell's bar says where a new finding is made ("CASE_0029 · Slice 45"), not the run the route carries.
+  const where = st.context ? `${st.context.caseId} · Slice ${sliceNumber(st.context.sliceIndex)}` : null;
+  useEffect(() => {
+    if (!where || typeof nav.setContext !== 'function') return undefined;
+    nav.setContext({ subtitle: where });
+    return () => nav.setContext(null);
+  }, [nav, where]);
+
   const onAction = useCallback((id) => {
     if (id === RECOVERY.BACK) nav.pop();
     else if (id === RECOVERY.REFRESH || id === RECOVERY.RETRY) refetch();

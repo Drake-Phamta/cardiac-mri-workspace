@@ -1,7 +1,8 @@
 // What the Details sheet of SCR-06 says: every id, revision and checksum that the page itself leaves out
 // (Direction A keeps them off the main surface). Plain lines of text in sections, built from the controller's state.
 
-import { sliceNumber, statusWord } from './format.mjs';
+import { sliceDetail } from '../../lib/sliceNumber.mjs';
+import { statusWord } from './format.mjs';
 
 const line = (label, value) => (value === null || value === undefined || value === '' ? null : `${label} ${value}`);
 const kept = (lines) => lines.filter(Boolean);
@@ -37,7 +38,7 @@ export function reviewDetailSections(st) {
       line('Case', t && t.caseId),
       line('Run', t && t.runId),
       line('Experiment', t && t.experimentId),
-      z === null ? null : `Slice ${sliceNumber(z)} of ${st.slice.total} (z = ${z})`,
+      z === null ? null : sliceDetail(z, st.slice.total),
     ]),
   });
 

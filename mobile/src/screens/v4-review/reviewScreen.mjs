@@ -331,9 +331,17 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     }));
   }
 
+  // The picture that fits between the insets: the canvas fills the screen, and the bar above and the panel below
+  // (which float over it) are not part of what is fitted or what zooming turns around.
+  function fitFor(v) {
+    const t = v.top || 0;
+    const f = fitTransform(v.width, v.height - t - (v.bottom || 0), shape[0], shape[1]);
+    return { zoom: f.zoom, panX: f.panX, panY: f.panY + t };
+  }
+
   function fitView() {
     if (!viewport || !shape) return;
-    fit = fitTransform(viewport.width, viewport.height, shape[0], shape[1]);
+    fit = fitFor(viewport);
     transform = fit;
   }
 
@@ -618,19 +626,20 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     save,
     // The canvas changed size (first layout, a banner above it, the keyboard). A view that was still "fit" is
     // fitted again; a view the user zoomed or panned stays as it is (B7), only the fit it clamps against is new.
-    setViewport(width, height) {
-      if (!(width > 0 && height > 0)) return;
-      if (viewport && viewport.width === width && viewport.height === height) return;
+    setViewport(width, height, { top = 0, bottom = 0 } = {}) {
+      if (!(width > 0 && height > top + bottom)) return;
+      if (viewport && viewport.width === width && viewport.height === height && viewport.top === top && viewport.bottom === bottom) return;
       const wasFit = !transform || !fit
         || (transform.zoom === fit.zoom && transform.panX === fit.panX && transform.panY === fit.panY);
-      viewport = { width, height };
+      viewport = { width, height, top, bottom };
       if (wasFit) fitView();
-      else if (shape) fit = fitTransform(width, height, shape[0], shape[1]);
+      else if (shape) fit = fitFor(viewport);
       emit();
     },
     zoomBy(factor) {
       if (!transform || !viewport) return;
-      transform = zoomAbout(transform, clampZoom(transform.zoom * factor, fit.zoom), viewport.width / 2, viewport.height / 2);
+      const middleY = (viewport.top || 0) + (viewport.height - (viewport.top || 0) - (viewport.bottom || 0)) / 2;
+      transform = zoomAbout(transform, clampZoom(transform.zoom * factor, fit.zoom), viewport.width / 2, middleY);
       emit();
     },
     fitView() { fitView(); emit(); },

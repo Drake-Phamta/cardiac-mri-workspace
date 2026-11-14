@@ -1158,9 +1158,12 @@ function reviewBackend({ seedVersion = false } = {}) {
     if (!hits.length) throw new Error(`no finding row; labels: ${r.root.findAll((x) => x.props && x.props.accessibilityLabel).map((x) => x.props.accessibilityLabel).slice(0, 20).join(' | ')}`);
     await act(async () => { hits[0].props.onPress(); });
   };
-  // The screen's own Details button (the header has an Info button of the same name).
-  const openDetails = async (r) => { await act(async () => { byId(r, 'review-details')[0].props.onPress(); }); };
-  const closeDetails = async (r) => { await act(async () => { byId(r, 'review-details-sheet-close')[0].props.onPress(); }); };
+  // Details is the shell's sheet behind the header's Info button; SCR-06 reports its sections with nav.setContext.
+  const openDetails = async (r) => { await act(async () => { byId(r, 'header-info')[0].props.onPress(); }); };
+  const closeDetails = async (r) => { await act(async () => { byId(r, 'details-sheet-close')[0].props.onPress(); }); };
+  // The review sheet (status, history, edits and view) opens from the status tag over the picture.
+  const openReview = async (r) => { await act(async () => { byId(r, 'review-status')[0].props.onPress(); }); await tick(120); };
+  const closeReview = async (r) => { await act(async () => { byId(r, 'review-sheet-close')[0].props.onPress(); }); };
   const byId = (r, id) => r.root.findAll((n) => n.props && n.props.testID === id);
   const alertNow = (title) => (globalThis.__alerts || []).filter((a) => a[0] === title).pop();
   const answerAlert = async (title, label) => {
@@ -1172,8 +1175,16 @@ function reviewBackend({ seedVersion = false } = {}) {
   };
   const canvasOf = (r) => r.root.findAll((n) => n.type === 'View' && n.props.__pan)[0].props.__pan;
   const evt = (...pts) => ({ nativeEvent: { touches: pts.map((p) => ({ pageX: p.x, pageY: p.y })) } });
-  const fit = fitTransform(400, 400, 576, 576);
+  // The picture is fitted between the floating bar (56 dp) and the bottom panel (137 dp) of a 400 x 400 canvas.
+  const fit = (() => { const f = fitTransform(400, 400 - 56 - 137, 576, 576); return { ...f, panY: f.panY + 56 }; })();
   const pointOf = (x, y) => ({ x: fit.panX + (x + 0.5) * fit.zoom, y: fit.panY + (y + 0.5) * fit.zoom });
+  // Two fingers moving apart: zoom in about the middle (the gesture the screen has instead of a zoom button).
+  const pinchOut = async (r) => {
+    const c = canvasOf(r);
+    await act(async () => { c.onPanResponderGrant(evt({ x: 150, y: 200 }, { x: 250, y: 200 })); });
+    await act(async () => { c.onPanResponderMove(evt({ x: 100, y: 200 }, { x: 300, y: 200 })); });
+    await act(async () => { c.onPanResponderRelease(evt()); });
+  };
   const stroke = async (r, ...pixels) => {
     const c = canvasOf(r);
     await act(async () => { c.onPanResponderGrant(evt(pointOf(...pixels[0]))); });
@@ -1218,7 +1229,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   await toReview(r);
   await openDetails(r);
   check('V4b', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^Prediction RAW$/) && has(r, /^Status Not reviewed \(revision 1\)$/)
-    && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45 of 88 \(z = 44\)$/),
+    && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45 \/ 88 · z 44$/),
   'SCR-06 opens on RAW (the finding\'s own variant: no question, no default) with the review NOT_REVIEWED; ids and revisions are in the Details sheet');
   await closeDetails(r);
   const sliceNav = byId(r, 'slice-nav')[0];
@@ -1226,7 +1237,11 @@ function reviewBackend({ seedVersion = false } = {}) {
     && sliceNav.findAll((x) => x.type === 'TouchableOpacity').map((x) => x.props.accessibilityLabel).join() === 'Previous slice,Next slice'
     && !texts(r).some((t) => /\brev\b|REVIEW_1|NOT_REVIEWED/.test(t)) && !sliceNav.findAll((x) => x.type === 'Text').some((x) => /Not reviewed/.test(textOf(x)))
     && JSON.stringify(sliceNav.props.style).includes('"flexShrink":0'),
-  'B4: with the review NOT_REVIEWED the slice buttons sit in a row of their own that cannot shrink, the status is a tag in the review rows, and no revision number is on the page');
+  'B4: with the review NOT_REVIEWED the slice buttons sit in a row of their own that cannot shrink, the status is a tag over the picture, and no revision number is on the page');
+  const header = texts(r).join(' | ');
+  check('V4xa', onScreen(r, 'SCR-06') && byTestId(r, 'viewer-chrome') && tabBar(r).length === 0 && has(r, /^CASE_0061$/) && has(r, /^Raw prediction · review$/)
+    && !/RUN_A|run RUN/.test(header) && byTestId(r, 'header-more') && byTestId(r, 'header-more').props.accessibilityLabel === 'Review: status, history, edits and view',
+  'SCR-06 opts in to the viewer chrome: a floating bar with the case, "Raw prediction", Info and "more" (no run id), and no tab bar');
   const reqs = be.requests.map((q) => `${q.method} ${q.path.replace(/\?.*/, '')}`);
   check('V4b', reqs.includes('GET /api/v1/analysis-runs/RUN_A') && reqs.some((q) => q === 'POST /api/v1/analysis-runs/RUN_A/reviews')
     && reqs.some((q) => /GET .*\/slices\/44\/prediction/.test(q)) && reqs.some((q) => /GET .*\/slices\/44\/mri/.test(q))
@@ -1254,20 +1269,20 @@ function reviewBackend({ seedVersion = false } = {}) {
   await act(async () => { byId(r, 'hold-source')[0].props.onPressIn(); });
   // B6: held, the button is selected and enabled (a pressed TouchableOpacity fades to 20% unless activeOpacity is 1),
   // and its message is a chip that stays inside the picture's edges.
-  const chipRow = (() => {
+  const cornerBox = (() => {
     for (let q = byId(r, 'mask-state')[0]; q; q = q.parent) {
       const st = [].concat(q.props.style || []).flat();
-      if (st.some((x) => x && x.left === 8 && x.right === 8)) return q;
+      if (st.some((x) => x && x.maxWidth === '55%' && typeof x.right === 'number')) return q;
     }
     return null;
   })();
   check('V4y', byId(r, 'hold-source')[0].props.activeOpacity === 1 && byId(r, 'hold-source')[0].props.accessibilityState.disabled === false
-    && byId(r, 'hold-source')[0].props.accessibilityState.selected === true && chipRow
-    && byId(r, 'mask-state')[0].findAll((x) => x.type === 'Text').every((x) => x.props.numberOfLines === 1),
-  'B6: while held, Hold source shows as selected, not dimmed or disabled, and its message is one line inside the picture\'s margins');
+    && byId(r, 'hold-source')[0].props.accessibilityState.selected === true && cornerBox
+    && byId(r, 'mask-state')[0].props.numberOfLines === 1 && textOf(byId(r, 'mask-state')[0]) === 'Source only',
+  'B6: while held, Hold source shows as selected, not dimmed or disabled, and its message is one short line in a corner box that stops at 55% of the width');
   check('V4s', byId(r, 'source-fill')[0] && rects() < withEdits
-    && textOf(byId(r, 'mask-state')[0]) === 'Source only — release to see your edits',
-  'held: the source prediction filled, no edit drawn, and the badge says what is shown');
+    && textOf(byId(r, 'mask-state')[0]) === 'Source only',
+  'held: the source prediction filled, no edit drawn, and the corner says what is shown');
   await act(async () => { byId(r, 'hold-source')[0].props.onPressOut(); });
   check('V4s', !byId(r, 'source-fill')[0] && rects() === withEdits && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits',
     'released: the edits and the UNSAVED state are back');
@@ -1328,7 +1343,9 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4e', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits', 'two samples at radius 0 painted');
 
   // --- flag with the review status (H8), then save (H9) ---
-  // Flag asks why first (V4 item 3); the reason is checked like a note and sent with the change.
+  // Flag asks why first (V4 item 3); the reason is checked like a note and sent with the change. It is an action
+  // of the review sheet.
+  await openReview(r);
   await pressExact(r, 'Flag');
   check('V4u', byId(r, 'flag-box')[0] && btn(r, 'Flag with this reason').props.disabled === true && !be.writes().some((q) => q.method === 'PATCH'),
     'Flag opens the reason box; its send button is off while the reason is empty, and nothing is sent');
@@ -1344,10 +1361,12 @@ function reviewBackend({ seedVersion = false } = {}) {
   'the flag sends review_patch with expected_revision and the reason; the review reads FLAGGED and the box closes');
   check('V4f', !btn(r, 'Mark corrected') && has(r, /^Saving a correction marks the review Corrected\.$/),
     'CORRECTED is not offered as a status: only Save reaches it, and the page says so');
-  // B7: zoom in before Save, and the view after Save is the view before it, even though the canvas changes size.
-  await pressExact(r, 'Zoom in');
+  await closeReview(r);
+  // B7: zoom in (two fingers) before Save, and the view after Save is the view before it, even though the canvas changes size.
+  await pinchOut(r);
   const viewNow = () => r.root.findAll((x) => x.type === 'G' && typeof x.props.transform === 'string' && /scale/.test(x.props.transform))[0].props.transform;
   const viewBeforeSave = viewNow();
+  check('V4z', /scale\((\d+\.?\d*)\)/.exec(viewBeforeSave) && Number(/scale\((\d+\.?\d*)\)/.exec(viewBeforeSave)[1]) > fit.zoom * 1.5, 'two fingers moving apart zoomed the picture in');
   await pressExact(r, 'Save');
   const ask = alertNow('Save correction?');
   check('V4g', ask && ask[1].includes(`Source: RAW prediction ${be.RAW_ID}`) && /Flagged to Corrected/.test(ask[1]) && /Slice: 45\n/.test(ask[1]) && !be.writes().some((q) => q.method === 'PUT'),
@@ -1381,8 +1400,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4g', btn(r, 'Save').props.disabled === true, 'Save is disabled again: nothing changed since the commit');
 
   // The review timeline (V4 item 3): read from review_history_list when opened, newest first, one line per save.
-  await pressExact(r, 'History');
-  await tick(120);
+  await openReview(r);
   const timeline = byId(r, 'history')[0] ? byId(r, 'history')[0].findAll((n) => n.type === 'Text').map(textOf) : [];
   check('V4v', be.requests.some((q) => q.method === 'GET' && q.path === '/api/v1/reviews/REVIEW_1/history')
     && timeline[0] === 'Saved correction, slice 45' && timeline.includes('Flagged (was not reviewed)')
@@ -1390,6 +1408,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     && timeline.filter((t) => /^\d+ Nov 09:\d\d UTC$/.test(t)).length === 3 && timeline.filter((t) => t === 'project-reviewer').length === 3
     && !timeline.some((t) => /REVMASK|REVIEW_1/.test(t)),
   `the history as rows: newest first, the save with its slice counted from 1, the flag with its reason, each with a short time and the project alias, no ids (${timeline.join(' | ')})`);
+  await closeReview(r);
   await openDetails(r);
   check('V4v', has(r, /^Revision \d+ · 2026-11-15 09:\d\d UTC · project-reviewer · Saved correction, slice 45 \(REVMASK_1\)$/)
     && has(r, /^Revision \d+ · 2026-11-15 09:\d\d UTC · project-reviewer · Flagged \(was not reviewed\) — Boundary misses the septal wall on this slice\.$/),
@@ -1406,9 +1425,12 @@ function reviewBackend({ seedVersion = false } = {}) {
 
   // --- STALE_REVISION keeps the edit and offers Refresh (not Retry) ---
   await toReview(r);
-  check('V4i', has(r, /^Corrected$/) && byId(r, 'continuing')[0] && /^Continuing from your last saved version\. Reset goes back to the original RAW prediction\.$/.test(textOf(byId(r, 'continuing')[0]))
-    && textOf(byId(r, 'mask-state')[0]) === 'Saved',
-  'reopening the CORRECTED review continues from its latest version (N-4): SAVED, and Reset is said to go to the original prediction');
+  globalThis.__alerts = [];
+  await pressExact(r, 'Reset');
+  const resetAsk = alertNow('Reset to the source?');
+  check('V4i', has(r, /^Corrected$/) && textOf(byId(r, 'mask-state')[0]) === 'Saved'
+    && resetAsk && /original prediction, not to your last saved version/.test(resetAsk[1]),
+  'reopening the CORRECTED review continues from its latest version (N-4): Saved, and the Reset question says it goes to the original prediction');
   check('V4i', be.requests.some((q) => q.path.includes('/reviewed-masks/REVMASK_1/slices/44')) && be.requests.some((q) => q.path.includes('/artifacts/rev-REVMASK_1-44')),
     'the working base slice was read from the latest version (reviewed_mask_slice_get + its bytes)');
   await pressExact(r, '7 px');
@@ -1439,10 +1461,12 @@ function reviewBackend({ seedVersion = false } = {}) {
   'saving again sends the reloaded revision and makes version 2 (the server\'s own revision, not a retry of the stale write)');
 
   // --- New finding here: SCR-08 with the context, create, and Back restores the review ---
+  await openReview(r);
   await pressExact(r, 'New finding here');
   await tick(150);
-  check('V4k', onScreen(r, 'SCR-08') && has(r, /^CASE_0061 · Slice 45 · RAW$/) && has(r, /^New finding$/),
-    'New finding here opens SCR-08 with the case, slice and variant of the review');
+  check('V4k', onScreen(r, 'SCR-08') && has(r, /^CASE_0061 · Slice 45 · RAW$/) && has(r, /^New finding$/)
+    && has(r, /^CASE_0061 · Slice 45$/) && !has(r, /run RUN_A/),
+  'New finding here opens SCR-08 with the case, slice and variant of the review; the bar says where, not the run');
   await pressExact(r, 'Over-segmentation');
   const note = r.root.findAll((n) => n.type === 'TextInput')[0];
   // Privacy (V4 item 5): a note that may hold a personal detail is warned about before it is saved.
@@ -1542,8 +1566,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   const bs = reviewBackend({ seedVersion: true });
   const rs = await mount(bs);
   await toReview(rs);
-  check('V4m', has(rs, /^Corrected$/) && byId(rs, 'continuing')[0] && /^Continuing from your last saved version\./.test(textOf(byId(rs, 'continuing')[0]))
-    && textOf(byId(rs, 'mask-state')[0]) === 'Saved' && btn(rs, 'Save').props.disabled === true,
+  check('V4m', has(rs, /^Corrected$/) && textOf(byId(rs, 'mask-state')[0]) === 'Saved' && btn(rs, 'Save').props.disabled === true,
   'a CORRECTED review opens SAVED on its latest version, with nothing to save');
   const sentBefore = bs.writes().length;
   await pressExact(rs, 'Reset');
@@ -1593,7 +1616,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   const rx = await mount(bx);
   await toReview(rx);
   await openDetails(rx);
-  check('V4p', byId(rx, 'continuing')[0] && has(rx, /^Edits continue from version REVMASK_0$/),
+  check('V4p', has(rx, /^Edits continue from version REVMASK_0$/),
     'the review starts on its latest version, REVMASK_0');
   await closeDetails(rx);
   await pressExact(rx, '7 px');
@@ -1621,8 +1644,10 @@ function reviewBackend({ seedVersion = false } = {}) {
   await tick(100);
   check('V4p', /^Another reviewer saved a newer version, and these edits continue from an older one\./.test(textOf(byId(rx, 'notice')[0])) && bx.writes().length === sentAfterRefresh,
     'saving over the older base is refused on the device: nothing is sent');
+  await openReview(rx);
   await pressExact(rx, 'Cancel edits');
   await answerAlert('Discard unsaved edits?', 'OK');
+  await closeReview(rx);
   await pressBack(rx);
   await tick(60);
   check('V4p', onScreen(rx, 'SCR-08'), 'with the edit cancelled, Back leaves without asking');
