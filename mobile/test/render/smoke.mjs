@@ -1054,7 +1054,7 @@ function reviewBackend({ seedVersion = false } = {}) {
       return { status: 200, headers: { get: (k) => ({ 'content-type': 'image/png', etag: `"${sum(bytes)}"` })[k.toLowerCase()] ?? null }, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
     }
     if ((m = /^\/api\/v1\/analysis-runs\/([^/]+)$/.exec(path)) && method === 'GET') {
-      return json(200, { ...gen('analysis_run_get'), run_id: m[1], case_id: 'CASE_0061', status: 'SUCCEEDED' });
+      return json(200, { ...gen('analysis_run_get'), run_id: m[1], case_id: 'CASE_0061', experiment_id: 'EXP_DEMO', status: 'SUCCEEDED' });
     }
     if ((m = /^\/api\/v1\/cases\/([^/]+)$/.exec(path)) && method === 'GET') return json(200, { ...gen('case_get'), case_id: m[1] });
     if ((m = /^\/api\/v1\/cases\/[^/]+\/slices\/(\d+)\/mri$/.exec(path))) {
@@ -1143,12 +1143,24 @@ function reviewBackend({ seedVersion = false } = {}) {
 {
   const { BackHandler } = await import('react-native');
   const { fitTransform } = await imp('src/lib/viewMath.mjs');
+  // A button is found by its text, or by its accessibilityLabel when it is an icon (Undo, Zoom in, Next slice ...).
+  const isBtn = (n, label) => n.type === 'TouchableOpacity' && (textOf(n) === label || n.props.accessibilityLabel === label);
   const pressExact = async (r, label) => {
-    const hits = r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === label);
+    const hits = r.root.findAll((n) => isBtn(n, label));
     if (!hits.length) throw new Error(`no button "${label}" exactly; texts: ${texts(r).slice(0, 50).join(' | ')}`);
     await act(async () => { hits[0].props.onPress(); });
   };
-  const btn = (r, label) => r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === label)[0];
+  const btn = (r, label) => r.root.findAll((n) => isBtn(n, label))[0];
+  // SCR-08 rows open a sheet with the finding's actions; the row is found by the words a screen reader says.
+  const openFinding = async (r, startsWith = '') => {
+    const hits = r.root.findAll((n) => n.type === 'TouchableOpacity' && typeof n.props.accessibilityLabel === 'string'
+      && / · Slice \d+$/.test(n.props.accessibilityLabel) && n.props.accessibilityLabel.startsWith(startsWith));
+    if (!hits.length) throw new Error(`no finding row; labels: ${r.root.findAll((x) => x.props && x.props.accessibilityLabel).map((x) => x.props.accessibilityLabel).slice(0, 20).join(' | ')}`);
+    await act(async () => { hits[0].props.onPress(); });
+  };
+  // The screen's own Details button (the header has an Info button of the same name).
+  const openDetails = async (r) => { await act(async () => { byId(r, 'review-details')[0].props.onPress(); }); };
+  const closeDetails = async (r) => { await act(async () => { byId(r, 'review-details-sheet-close')[0].props.onPress(); }); };
   const byId = (r, id) => r.root.findAll((n) => n.props && n.props.testID === id);
   const alertNow = (title) => (globalThis.__alerts || []).filter((a) => a[0] === title).pop();
   const answerAlert = async (title, label) => {
@@ -1186,6 +1198,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     return r;
   };
   const toReview = async (r) => {
+    await openFinding(r);
     await pressExact(r, 'Review / correct');
     await tick(250);
     await layout(r);
@@ -1195,11 +1208,25 @@ function reviewBackend({ seedVersion = false } = {}) {
   // --- H8: Findings tab -> Review / correct -> SCR-06 on RAW (the finding recorded it) ---
   const be = reviewBackend();
   const r = await mount(be);
-  check('V4a', onScreen(r, 'SCR-08') && has(r, /seed finding/) && has(r, /CASE_0061 · slice 44 · run RUN_A · RAW/),
-    'SCR-08 lists the finding with its evidence (case, slice, run, variant)');
+  check('V4a', onScreen(r, 'SCR-08') && has(r, /seed finding/) && has(r, /^Under-segmentation$/) && has(r, /^Open$/)
+    && has(r, /^CASE_0061 · Slice 45$/) && !has(r, /RUN_A|EXP_DEMO|FINDING_1/),
+  'SCR-08 lists the finding as a row: type, status tag, case and slice counted from 1, and no run, experiment or finding id on the page');
+  await openFinding(r);
+  check('V4a', has(r, /^Finding FINDING_1$/) && has(r, /^Run RUN_A$/) && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45 \(z = 44\)$/)
+    && has(r, /^Prediction RAW$/) && btn(r, 'Open evidence') && btn(r, 'Review / correct') && btn(r, 'Resolve'),
+  'the finding\'s sheet has its actions and, in full, its ids and the slice both ways');
   await toReview(r);
-  check('V4b', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^RAW · /) && has(r, /^Review: NOT_REVIEWED · rev 1$/),
-    'SCR-06 opens on RAW (the finding\'s own variant: no question, no default) with the review NOT_REVIEWED');
+  await openDetails(r);
+  check('V4b', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^Prediction RAW$/) && has(r, /^Status Not reviewed \(revision 1\)$/)
+    && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45 of 88 \(z = 44\)$/),
+  'SCR-06 opens on RAW (the finding\'s own variant: no question, no default) with the review NOT_REVIEWED; ids and revisions are in the Details sheet');
+  await closeDetails(r);
+  const sliceNav = byId(r, 'slice-nav')[0];
+  check('V4x', has(r, /^Not reviewed$/) && has(r, /^Slice 45 \/ 88$/)
+    && sliceNav.findAll((x) => x.type === 'TouchableOpacity').map((x) => x.props.accessibilityLabel).join() === 'Previous slice,Next slice'
+    && !texts(r).some((t) => /\brev\b|REVIEW_1|NOT_REVIEWED/.test(t)) && !sliceNav.findAll((x) => x.type === 'Text').some((x) => /Not reviewed/.test(textOf(x)))
+    && JSON.stringify(sliceNav.props.style).includes('"flexShrink":0'),
+  'B4: with the review NOT_REVIEWED the slice buttons sit in a row of their own that cannot shrink, the status is a tag in the review rows, and no revision number is on the page');
   const reqs = be.requests.map((q) => `${q.method} ${q.path.replace(/\?.*/, '')}`);
   check('V4b', reqs.includes('GET /api/v1/analysis-runs/RUN_A') && reqs.some((q) => q === 'POST /api/v1/analysis-runs/RUN_A/reviews')
     && reqs.some((q) => /GET .*\/slices\/44\/prediction/.test(q)) && reqs.some((q) => /GET .*\/slices\/44\/mri/.test(q))
@@ -1208,7 +1235,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   const create = be.requests.find((q) => q.method === 'POST' && q.path.endsWith('/reviews'));
   check('V4b', create.body.status === 'NOT_REVIEWED' && create.body.source_mask_id === be.RAW_ID && create.body.prediction_variant === 'RAW',
     'review_create sends status NOT_REVIEWED with the run\'s RAW artifact as the source and the variant');
-  check('V4b', byId(r, 'mask-state')[0] && textOf(byId(r, 'mask-state')[0]) === 'SOURCE — no edits'
+  check('V4b', byId(r, 'mask-state')[0] && textOf(byId(r, 'mask-state')[0]) === 'Source'
     && r.root.findAll((n) => n.type === 'Image').some((n) => /^data:image\/png;base64,/.test(n.props.source.uri)),
   'the real mask is decoded (no stand-in, no "decoder pending") and the MRI is drawn from its verified bytes');
   check('V4b', !has(r, /SYNTHETIC/) && !has(r, /decoder is pending/i), 'nothing is labelled SYNTHETIC or pending in live mode');
@@ -1216,20 +1243,33 @@ function reviewBackend({ seedVersion = false } = {}) {
   // --- one brush stroke at SOURCE resolution ---
   const rectsBefore = marks(r, 'Rect').length;
   await stroke(r, [500, 300]);
-  check('V4c', textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits' && marks(r, 'Rect').length > rectsBefore,
+  check('V4c', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && marks(r, 'Rect').length > rectsBefore,
     'a one-finger stroke paints (radius 2 by default) and the slice reads UNSAVED');
 
   // Hold Source (V4 item 1): the source prediction alone, filled; the edits come back on release.
-  const rects = () => r.root.findAll((n) => n.type === 'Rect').length;
+  const rects = () => marks(r, 'Rect').length;
   const withEdits = rects();
   check('V4s', byId(r, 'source-outline')[0] && /^M\d+ \d+h\d+/.test(byId(r, 'source-outline')[0].props.d) && !byId(r, 'source-fill')[0],
     'the source is drawn as its edge (a path of pixel sides), not filled, while the edits show');
   await act(async () => { byId(r, 'hold-source')[0].props.onPressIn(); });
+  // B6: held, the button is selected and enabled (a pressed TouchableOpacity fades to 20% unless activeOpacity is 1),
+  // and its message is a chip that stays inside the picture's edges.
+  const chipRow = (() => {
+    for (let q = byId(r, 'mask-state')[0]; q; q = q.parent) {
+      const st = [].concat(q.props.style || []).flat();
+      if (st.some((x) => x && x.left === 8 && x.right === 8)) return q;
+    }
+    return null;
+  })();
+  check('V4y', byId(r, 'hold-source')[0].props.activeOpacity === 1 && byId(r, 'hold-source')[0].props.accessibilityState.disabled === false
+    && byId(r, 'hold-source')[0].props.accessibilityState.selected === true && chipRow
+    && byId(r, 'mask-state')[0].findAll((x) => x.type === 'Text').every((x) => x.props.numberOfLines === 1),
+  'B6: while held, Hold source shows as selected, not dimmed or disabled, and its message is one line inside the picture\'s margins');
   check('V4s', byId(r, 'source-fill')[0] && rects() < withEdits
-    && textOf(byId(r, 'mask-state')[0]) === 'SOURCE prediction only — release to see the edits',
+    && textOf(byId(r, 'mask-state')[0]) === 'Source only — release to see your edits',
   'held: the source prediction filled, no edit drawn, and the badge says what is shown');
   await act(async () => { byId(r, 'hold-source')[0].props.onPressOut(); });
-  check('V4s', !byId(r, 'source-fill')[0] && rects() === withEdits && textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits',
+  check('V4s', !byId(r, 'source-fill')[0] && rects() === withEdits && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits',
     'released: the edits and the UNSAVED state are back');
 
   // Brush size in pixels and the ring at the finger (V4 item 2). The stroke is taken away by the system at the end,
@@ -1240,17 +1280,17 @@ function reviewBackend({ seedVersion = false } = {}) {
   await act(async () => { canvas0.onPanResponderGrant(evt(pointOf(450, 320))); });
   const circles = byId(r, 'brush-ring')[0] ? byId(r, 'brush-ring')[0].findAll((n) => n.type === 'Circle') : [];
   check('V4t', circles.length === 2 && circles.every((c) => c.props.cx === 450.5 && c.props.cy === 320.5 && c.props.r === 2.5)
-    && textOf(byId(r, 'painting')[0]) === 'Add · 5 px at x 450, y 320',
-  'a painting finger gets a ring 5 px across on the pixel under it, and the stamp and pixel are said in words');
+    && textOf(byId(r, 'painting')[0]) === 'Add · 5 px' && byId(r, 'painting')[0].props.accessibilityLabel === 'Add · 5 px wide, at x 450, y 320',
+  'a painting finger gets a ring 5 px across on the pixel under it; the page says the stamp, a screen reader also the pixel');
   await act(async () => { canvas0.onPanResponderTerminate(evt()); });
   check('V4t', !byId(r, 'brush-ring')[0] && !byId(r, 'painting')[0] && rects() === withEdits, 'the ring goes with the finger');
   await pressBack(r);
   await tick(60);
   const guard1 = alertNow('Unsaved edits');
-  check('V4d', guard1 && /Slice 44 has unsaved edits/.test(guard1[1]) && onScreen(r, 'SCR-06'),
+  check('V4d', guard1 && /Slice 45 has unsaved edits/.test(guard1[1]) && onScreen(r, 'SCR-06'),
     'LEAVE GUARD: Back with unsaved edits asks first, and nothing has moved yet');
   await answerAlert('Unsaved edits', 'Stay');
-  check('V4d', onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits', '"Stay" keeps the screen and the edit');
+  check('V4d', onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits', '"Stay" keeps the screen and the edit');
   let handled;
   globalThis.__alerts = [];
   await act(async () => { handled = BackHandler.__press(); });
@@ -1272,20 +1312,20 @@ function reviewBackend({ seedVersion = false } = {}) {
   globalThis.__alerts = [];
   await pressBack(r);
   await tick(60);
-  check('V4q', Boolean(alertNow('Unsaved edits')) && onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits',
+  check('V4q', Boolean(alertNow('Unsaved edits')) && onScreen(r, 'SCR-06') && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits',
     'after a dismissed prompt the next Back asks again (the latch was released) and nothing moved or was lost');
   await answerAlert('Unsaved edits', 'Stay');
 
   // --- undo / redo, then exactly one pixel at radius 0 ---
   await pressExact(r, 'Undo');
-  check('V4e', textOf(byId(r, 'mask-state')[0]) === 'SOURCE — no edits' && btn(r, 'Undo').props.disabled === true && btn(r, 'Redo').props.disabled === false,
+  check('V4e', textOf(byId(r, 'mask-state')[0]) === 'Source' && btn(r, 'Undo').props.disabled === true && btn(r, 'Redo').props.disabled === false,
     'Undo: back to the source (nothing to undo, Redo available)');
   await pressExact(r, 'Redo');
-  check('V4e', textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits', 'Redo: the stroke is back');
+  check('V4e', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits', 'Redo: the stroke is back');
   await pressExact(r, 'Undo');
   await pressExact(r, '1 px');
   await stroke(r, [500, 300], [505, 300]);
-  check('V4e', textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits', 'two samples at radius 0 painted');
+  check('V4e', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits', 'two samples at radius 0 painted');
 
   // --- flag with the review status (H8), then save (H9) ---
   // Flag asks why first (V4 item 3); the reason is checked like a note and sent with the change.
@@ -1299,14 +1339,18 @@ function reviewBackend({ seedVersion = false } = {}) {
   await act(async () => { reasonBox().props.onChangeText('Boundary misses the septal wall on this slice.'); });
   await pressExact(r, 'Flag with this reason');
   await tick(80);
-  check('V4f', has(r, /^Review: FLAGGED · rev 2$/) && be.writes().some((q) => q.method === 'PATCH' && q.body.status === 'FLAGGED' && q.body.expected_revision === 1
+  check('V4f', has(r, /^Flagged$/) && be.writes().some((q) => q.method === 'PATCH' && q.body.status === 'FLAGGED' && q.body.expected_revision === 1
     && q.body.reason === 'Boundary misses the septal wall on this slice.') && !byId(r, 'flag-box')[0],
   'the flag sends review_patch with expected_revision and the reason; the review reads FLAGGED and the box closes');
-  check('V4f', btn(r, 'Mark corrected').props.disabled === true && has(r, /CORRECTED is reached only by saving a correction/),
-    'CORRECTED is not offered as a status: only Save reaches it');
+  check('V4f', !btn(r, 'Mark corrected') && has(r, /^Saving a correction marks the review Corrected\.$/),
+    'CORRECTED is not offered as a status: only Save reaches it, and the page says so');
+  // B7: zoom in before Save, and the view after Save is the view before it, even though the canvas changes size.
+  await pressExact(r, 'Zoom in');
+  const viewNow = () => r.root.findAll((x) => x.type === 'G' && typeof x.props.transform === 'string' && /scale/.test(x.props.transform))[0].props.transform;
+  const viewBeforeSave = viewNow();
   await pressExact(r, 'Save');
   const ask = alertNow('Save correction?');
-  check('V4g', ask && ask[1].includes(`Source: RAW prediction ${be.RAW_ID}`) && /FLAGGED -> CORRECTED/.test(ask[1]) && !be.writes().some((q) => q.method === 'PUT'),
+  check('V4g', ask && ask[1].includes(`Source: RAW prediction ${be.RAW_ID}`) && /Flagged to Corrected/.test(ask[1]) && /Slice: 45\n/.test(ask[1]) && !be.writes().some((q) => q.method === 'PUT'),
     'Save names the source mask first, and nothing is sent until it is confirmed');
   await answerAlert('Save correction?', 'OK');
   await tick(150);
@@ -1321,10 +1365,18 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4g', puts[0].body.source_mask_id === be.RAW_ID && puts[0].body.expected_revision === 2 && commits.length === 1 && commits[0].body.expected_revision === 3,
     'the PUT names the review\'s source and carries expected_revision 2; the commit carries 3 (revision moves with every write)');
   const notice = byId(r, 'notice')[0];
-  check('V4g', notice && /Saved as a new version REVMASK_1 \(revision 4\) of the RAW prediction .* \(RAW_PREDICTION\)\. Review is CORRECTED\./.test(textOf(notice)),
-    `the new version is shown with its source identity: ${notice ? textOf(notice) : '-'}`);
-  check('V4g', has(r, /^Review: CORRECTED · rev 4$/) && byId(r, 'latest-version')[0] && /Latest version REVMASK_1 · source .* \(RAW_PREDICTION\) · 1 version/.test(textOf(byId(r, 'latest-version')[0]))
-    && textOf(byId(r, 'mask-state')[0]) === 'SAVED', 'the header reads CORRECTED, the latest version and its source, and the slice SAVED');
+  check('V4g', notice && textOf(notice) === 'Correction saved. The review is now Corrected.', `the notice says it in words: ${notice ? textOf(notice) : '-'}`);
+  await openDetails(r);
+  check('V4g', has(r, /^Latest version REVMASK_1$/) && has(r, /^Made from .* \(RAW_PREDICTION\)$/) && has(r, /^1 version in all$/) && has(r, /^Status Corrected \(revision 4\)$/)
+    && has(r, /^Edits continue from version REVMASK_1$/),
+  'the new version, the prediction it corrects, its revision and what the next edit continues from are in the Details sheet');
+  await closeDetails(r);
+  check('V4g', has(r, /^Corrected$/) && textOf(byId(r, 'mask-state')[0]) === 'Saved', 'the page reads Corrected, and the slice Saved');
+  // B7: the notice and the new state change the canvas; the zoom and pan are what they were, and Undo has nothing to undo.
+  const canvasView = r.root.findAll((x) => x.type === 'View' && x.props.__pan)[0];
+  await act(async () => { canvasView.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 340 } } }); });
+  check('V4z', viewNow() === viewBeforeSave && btn(r, 'Undo').props.disabled === true && btn(r, 'Redo').props.disabled === true,
+    'B7: after Save the zoom and pan are unchanged (also when the canvas then changes size), and Undo and Redo are disabled');
   check('V4g', !be.writes().some((q) => q.method === 'PATCH' && q.body.status === 'CORRECTED'), 'no PATCH to CORRECTED ever: the commit alone made it');
   check('V4g', btn(r, 'Save').props.disabled === true, 'Save is disabled again: nothing changed since the commit');
 
@@ -1333,10 +1385,16 @@ function reviewBackend({ seedVersion = false } = {}) {
   await tick(120);
   const timeline = byId(r, 'history')[0] ? byId(r, 'history')[0].findAll((n) => n.type === 'Text').map(textOf) : [];
   check('V4v', be.requests.some((q) => q.method === 'GET' && q.path === '/api/v1/reviews/REVIEW_1/history')
-    && timeline[1] === 'Saved correction REVMASK_1, slice 44' && timeline.includes('Flagged (was not reviewed)')
-    && timeline.includes('Reason: Boundary misses the septal wall on this slice.') && timeline[timeline.length - 2] === 'Review opened'
-    && timeline.filter((t) => /^2026-11-15 09:\d\d UTC · project-reviewer$/.test(t)).length === 3,
-  `the timeline: newest first, the save with its slice, the flag with its reason, each with time and the project alias (${timeline.join(' | ')})`);
+    && timeline[0] === 'Saved correction, slice 45' && timeline.includes('Flagged (was not reviewed)')
+    && timeline.includes('Reason: Boundary misses the septal wall on this slice.') && timeline[timeline.length - 3] === 'Review opened'
+    && timeline.filter((t) => /^\d+ Nov 09:\d\d UTC$/.test(t)).length === 3 && timeline.filter((t) => t === 'project-reviewer').length === 3
+    && !timeline.some((t) => /REVMASK|REVIEW_1/.test(t)),
+  `the history as rows: newest first, the save with its slice counted from 1, the flag with its reason, each with a short time and the project alias, no ids (${timeline.join(' | ')})`);
+  await openDetails(r);
+  check('V4v', has(r, /^Revision \d+ · 2026-11-15 09:\d\d UTC · project-reviewer · Saved correction, slice 45 \(REVMASK_1\)$/)
+    && has(r, /^Revision \d+ · 2026-11-15 09:\d\d UTC · project-reviewer · Flagged \(was not reviewed\) — Boundary misses the septal wall on this slice\.$/),
+  'the Details sheet has the history in full: revision, the full time, the alias, the mask id of the save, the reason');
+  await closeDetails(r);
   await pressBack(r);
   await tick(60);
   check('V4g', onScreen(r, 'SCR-08'), 'saved: Back leaves without asking');
@@ -1348,8 +1406,8 @@ function reviewBackend({ seedVersion = false } = {}) {
 
   // --- STALE_REVISION keeps the edit and offers Refresh (not Retry) ---
   await toReview(r);
-  check('V4i', has(r, /^Review: CORRECTED · rev 4$/) && byId(r, 'continuing')[0] && /Continuing from version REVMASK_1; Reset returns to the original RAW prediction\./.test(textOf(byId(r, 'continuing')[0]))
-    && textOf(byId(r, 'mask-state')[0]) === 'SAVED',
+  check('V4i', has(r, /^Corrected$/) && byId(r, 'continuing')[0] && /^Continuing from your last saved version\. Reset goes back to the original RAW prediction\.$/.test(textOf(byId(r, 'continuing')[0]))
+    && textOf(byId(r, 'mask-state')[0]) === 'Saved',
   'reopening the CORRECTED review continues from its latest version (N-4): SAVED, and Reset is said to go to the original prediction');
   check('V4i', be.requests.some((q) => q.path.includes('/reviewed-masks/REVMASK_1/slices/44')) && be.requests.some((q) => q.path.includes('/artifacts/rev-REVMASK_1-44')),
     'the working base slice was read from the latest version (reviewed_mask_slice_get + its bytes)');
@@ -1362,26 +1420,29 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4j', has(r, /STALE MISMATCH/), 'the stale save is the STALE_MISMATCH state');
   check('V4j', r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === 'Refresh').length >= 1
     && r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === 'Retry').length === 0
-    && textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits' && btn(r, 'Save').props.disabled === true,
+    && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && btn(r, 'Save').props.disabled === true,
   'STALE_REVISION: Refresh is offered, Retry is not, the edit is still UNSAVED, and Save cannot resend the stale write');
   const stalePuts = be.requests.filter((q) => q.method === 'PUT').length;
   await pressExact(r, 'Refresh');
   await tick(200);
-  check('V4j', btn(r, 'Save').props.disabled === false && textOf(byId(r, 'mask-state')[0]) === 'UNSAVED edits' && has(r, /^Review: CORRECTED · rev 5$/),
+  await openDetails(r);
+  const reloaded = has(r, /^Status Corrected \(revision 5\)$/);
+  await closeDetails(r);
+  check('V4j', btn(r, 'Save').props.disabled === false && textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && reloaded,
     'after Refresh the review is reloaded at the server\'s revision and the edit is still there');
   await pressExact(r, 'Save');
   await answerAlert('Save correction?', 'OK');
   await tick(150);
   const secondPut = be.requests.filter((q) => q.method === 'PUT').slice(stalePuts)[0];
   check('V4j', secondPut && secondPut.body.expected_revision === 5 && be.db.versions.length === 2
-    && textOf(byId(r, 'mask-state')[0]) === 'SAVED' && has(r, /^Review: CORRECTED · rev 7$/),
+    && textOf(byId(r, 'mask-state')[0]) === 'Saved',
   'saving again sends the reloaded revision and makes version 2 (the server\'s own revision, not a retry of the stale write)');
 
   // --- New finding here: SCR-08 with the context, create, and Back restores the review ---
   await pressExact(r, 'New finding here');
   await tick(150);
-  check('V4k', onScreen(r, 'SCR-08') && has(r, /^CASE_0061 · slice 44 · run RUN_A · RAW$/) && has(r, /New finding/),
-    'New finding here opens SCR-08 with the case, slice, run and variant of the review');
+  check('V4k', onScreen(r, 'SCR-08') && has(r, /^CASE_0061 · Slice 45 · RAW$/) && has(r, /^New finding$/),
+    'New finding here opens SCR-08 with the case, slice and variant of the review');
   await pressExact(r, 'Over-segmentation');
   const note = r.root.findAll((n) => n.type === 'TextInput')[0];
   // Privacy (V4 item 5): a note that may hold a personal detail is warned about before it is saved.
@@ -1396,14 +1457,14 @@ function reviewBackend({ seedVersion = false } = {}) {
   const posted = be.requests.find((q) => q.method === 'POST' && q.path === '/api/v1/findings');
   check('V4k', posted && posted.body.case_id === 'CASE_0061' && posted.body.analysis_run_id === 'RUN_A' && posted.body.prediction_variant === 'RAW'
     && posted.body.slice_index === 44 && posted.body.finding_type === 'OVER_SEGMENTATION' && posted.body.study_id === 'STUDY_DEMO'
-    && 'region_reference' in posted.body && 'experiment_id' in posted.body,
-  'finding_create sends the contract\'s fields: case, run, variant, slice, type, note, study');
-  check('V4k', has(r, /Finding FINDING_2 created \(OPEN\)/) && has(r, /Leaks into the right ventricle\./), 'the new finding is listed with its note');
+    && 'region_reference' in posted.body && posted.body.experiment_id === 'EXP_DEMO',
+  'finding_create sends the contract\'s fields: case, run, variant, slice, type, note, study, and the experiment of the run (PR-FIND-01)');
+  check('V4k', has(r, /^Finding created\.$/) && has(r, /Leaks into the right ventricle\./) && !has(r, /FINDING_2/), 'the new finding is listed with its note, and the message is in words');
   await pressBack(r);
   await tick(250);
   await layout(r);
   await tick(150);
-  check('V4k', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /slice 44 \/ 88/) && has(r, /^RAW · /),
+  check('V4k', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^Slice 45 \/ 88$/) && btn(r, 'Previous slice'),
     'Back from SCR-08 reopens SCR-06 on the same variant and slice (returnParams), without asking again');
   await act(async () => { r.unmount(); });
 
@@ -1418,28 +1479,31 @@ function reviewBackend({ seedVersion = false } = {}) {
       React.createElement(FindingsScreen, { runtime: runtime8, nav: nav8, params: {} })), nodeMock);
   });
   await tick(150);
-  check('V4l', has(f, /seed finding/) && has(f, /Under-segmentation/) && has(f, /^OPEN$/) && !has(f, /^New finding$/),
+  check('V4l', has(f, /seed finding/) && has(f, /^Under-segmentation$/) && has(f, /^Open$/) && !has(f, /^New finding$/),
     'SCR-08 opened bare lists the finding (type, status, note) and offers no create form');
+  await openFinding(f);
   await pressExact(f, 'Open evidence');
   check('V4l', pushes.length === 1 && pushes[0][0] === 'SCR-03' && pushes[0][1].caseId === 'CASE_0061' && pushes[0][1].sliceIndex === 44
     && pushes[0][1].runId === 'RUN_A' && pushes[0][1].variant === 'RAW',
   'Open evidence pushes SCR-03 at the finding\'s case, slice, run and variant');
+  await openFinding(f);
   await pressExact(f, 'Review / correct');
   check('V4l', pushes[1][0] === 'SCR-06' && pushes[1][1].runId === 'RUN_A' && pushes[1][1].variant === 'RAW' && pushes[1][1].sliceIndex === 44,
     'Review / correct pushes SCR-06 with the run, variant and slice');
+  await openFinding(f);
   await pressExact(f, 'Resolve');
   await tick(100);
   const patchReq = be8.requests.find((q) => q.method === 'PATCH' && q.path.includes('/findings/'));
-  check('V4l', patchReq && patchReq.body.status === 'RESOLVED' && patchReq.body.expected_revision === 1 && has(f, /^RESOLVED$/) && btn(f, 'Reopen'),
-    'Resolve sends finding_patch with the finding\'s own revision; the list shows RESOLVED and offers Reopen');
+  check('V4l', patchReq && patchReq.body.status === 'RESOLVED' && patchReq.body.expected_revision === 1 && has(f, /^Resolved$/) && has(f, /^Finding resolved\.$/) && btn(f, 'Reopen'),
+    'Resolve sends finding_patch with the finding\'s own revision; the row reads Resolved and the sheet offers Reopen');
   be8.db.findings[0].revision += 1; // somebody else changed it
   await pressExact(f, 'Reopen');
   await tick(100);
   check('V4l', has(f, /STALE MISMATCH/) && f.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === 'Refresh').length >= 1
-    && has(f, /^RESOLVED$/), 'a stale Reopen shows Refresh, and the list keeps what it had');
+    && has(f, /^Resolved$/), 'a stale Reopen shows Refresh, and the list keeps what it had');
   await pressExact(f, 'Refresh');
   await tick(150);
-  check('V4l', !has(f, /STALE MISMATCH/) && has(f, /^RESOLVED$/) === (be8.db.findings[0].status === 'RESOLVED'),
+  check('V4l', !has(f, /STALE MISMATCH/) && has(f, /^Resolved$/) === (be8.db.findings[0].status === 'RESOLVED'),
     'Refresh reads the list again (useCall refetch) and the stale banner goes');
   await act(async () => { f.unmount(); });
 
@@ -1460,31 +1524,31 @@ function reviewBackend({ seedVersion = false } = {}) {
   const notesShown = () => texts(fl).filter((t) => / finding$/.test(t)).join(' | ');
   check('V4w', notesShown() === 'third finding | second finding | seed finding' && has(fl, /^3 of 3 shown · newest first$/),
     `newest first, although the server lists oldest first (${notesShown()})`);
-  await pressExact(fl, 'Open (2)');
-  check('V4w', notesShown() === 'third finding | seed finding' && has(fl, /^2 of 3 shown · newest first$/), 'the Open (2) chip shows the open findings');
-  await pressExact(fl, 'Over-segmentation (2)');
-  check('V4w', notesShown() === 'third finding' && btn(fl, 'Open (2)').props.accessibilityState.selected === true
-    && btn(fl, 'Over-segmentation (2)').props.accessibilityState.selected === true, 'a type chip narrows further; both chips stay selected');
-  await pressExact(fl, 'Resolved (1)');
+  await pressExact(fl, 'Open 2');
+  check('V4w', notesShown() === 'third finding | seed finding' && has(fl, /^2 of 3 shown · newest first$/), 'the Open tab shows the open findings');
+  await pressExact(fl, 'Over-segmentation 2');
+  check('V4w', notesShown() === 'third finding' && btn(fl, 'Open 2').props.accessibilityState.selected === true
+    && btn(fl, 'Over-segmentation 2').props.accessibilityState.selected === true, 'a type chip narrows further; the tab and the chip stay selected');
+  await pressExact(fl, 'Resolved 1');
   check('V4w', notesShown() === 'second finding', 'Resolved with the same type: the resolved over-segmentation');
-  await pressExact(fl, 'Under-segmentation (1)');
+  await pressExact(fl, 'Under-segmentation 1');
   check('V4w', notesShown() === '' && has(fl, /^No finding matches these filters\.$/), 'no match: the list says so instead of looking empty');
   check('V4w', btn(fl, 'Export PDF').props.disabled === true
-    && has(fl, /^Export PDF needs the next app build \(expo-print\)\. Everything else works\.$/),
-  'this build has no expo-print: Export PDF is off and says why, and the screen works');
+    && has(fl, /^PDF export is not available in this version of the app\.$/),
+  'this build has no expo-print: Export PDF is off and says why in plain words, and the screen works');
   await act(async () => { fl.unmount(); });
 
   // --- an already CORRECTED review (seeded) continues from its latest version; Reset returns to the original ---
   const bs = reviewBackend({ seedVersion: true });
   const rs = await mount(bs);
   await toReview(rs);
-  check('V4m', has(rs, /^Review: CORRECTED · rev 2$/) && byId(rs, 'continuing')[0] && /Continuing from version REVMASK_0/.test(textOf(byId(rs, 'continuing')[0]))
-    && textOf(byId(rs, 'mask-state')[0]) === 'SAVED' && btn(rs, 'Save').props.disabled === true,
+  check('V4m', has(rs, /^Corrected$/) && byId(rs, 'continuing')[0] && /^Continuing from your last saved version\./.test(textOf(byId(rs, 'continuing')[0]))
+    && textOf(byId(rs, 'mask-state')[0]) === 'Saved' && btn(rs, 'Save').props.disabled === true,
   'a CORRECTED review opens SAVED on its latest version, with nothing to save');
   const sentBefore = bs.writes().length;
   await pressExact(rs, 'Reset');
   await answerAlert('Reset to the source?', 'OK');
-  check('V4m', textOf(byId(rs, 'mask-state')[0]) === 'UNSAVED edits' && btn(rs, 'Save').props.disabled === false && bs.writes().length === sentBefore,
+  check('V4m', textOf(byId(rs, 'mask-state')[0]) === 'Unsaved edits' && btn(rs, 'Save').props.disabled === false && bs.writes().length === sentBefore,
     'Reset goes back to the ORIGINAL prediction (not the last version): UNSAVED against the version, and nothing is sent by it');
   await pressExact(rs, 'Save');
   await answerAlert('Save correction?', 'OK');
@@ -1502,7 +1566,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     ? { status: 500, headers: { get: () => null }, text: async () => '', json: async () => null } : bd.fetchImpl(url, init));
   const rd = await mount({ ...bd, fetchImpl: downFetch });
   await toReview(rd);
-  check('V4n', has(rd, /continues from its latest version, but that version.s slice could not be read/) && !byId(rd, 'mask-state')[0]
+  check('V4n', has(rd, /continues from its latest version, but that version.s slice could not be loaded/) && !byId(rd, 'mask-state')[0]
     && btn(rd, 'Retry slice'),
   'the base slice cannot be fetched: the slice is not drawn as editable, the reason is said and Retry slice is offered');
   await act(async () => { rd.unmount(); });
@@ -1518,7 +1582,7 @@ function reviewBackend({ seedVersion = false } = {}) {
   };
   const rm = await mount({ ...bm, fetchImpl: otherMask });
   await toReview(rm);
-  check('V4o', has(rm, /served a slice of another mask than this review.s source prediction/) && !byId(rm, 'mask-state')[0]
+  check('V4o', has(rm, /sent a slice of another mask than this review.s source prediction/) && !byId(rm, 'mask-state')[0]
     && !btn(rm, 'Retry slice') && btn(rm, 'Save').props.disabled === true
     && bm.requests.some((q) => /\/slices\/44\/prediction/.test(q.path)) && !bm.requests.some((q) => q.path.startsWith('/api/v1/artifacts/pred-')),
   "a slice that names another mask than the run's artifact is not drawn as editable, the reason is said, and its bytes were never fetched");
@@ -1528,8 +1592,10 @@ function reviewBackend({ seedVersion = false } = {}) {
   const bx = reviewBackend({ seedVersion: true });
   const rx = await mount(bx);
   await toReview(rx);
-  check('V4p', byId(rx, 'continuing')[0] && /Continuing from version REVMASK_0/.test(textOf(byId(rx, 'continuing')[0])),
+  await openDetails(rx);
+  check('V4p', byId(rx, 'continuing')[0] && has(rx, /^Edits continue from version REVMASK_0$/),
     'the review starts on its latest version, REVMASK_0');
+  await closeDetails(rx);
   await pressExact(rx, '7 px');
   await stroke(rx, [100, 100]);
   const theirs = bx.SOURCE.slice();
@@ -1539,19 +1605,21 @@ function reviewBackend({ seedVersion = false } = {}) {
   await pressExact(rx, 'Save');
   await answerAlert('Save correction?', 'OK');
   await tick(150);
-  check('V4p', has(rx, /STALE MISMATCH/) && textOf(byId(rx, 'mask-state')[0]) === 'UNSAVED edits', 'the save is stale: somebody else committed, the edit is still UNSAVED');
+  check('V4p', has(rx, /STALE MISMATCH/) && textOf(byId(rx, 'mask-state')[0]) === 'Unsaved edits', 'the save is stale: somebody else committed, the edit is still UNSAVED');
   await pressExact(rx, 'Refresh');
   await tick(200);
   const sentAfterRefresh = bx.writes().length; // Refresh re-opens the review (an idempotent POST); nothing after it may write
   const refused = byId(rx, 'notice')[0];
-  check('V4p', refused && /latest version is REVMASK_1; your edits continue from REVMASK_0\. Cancel the edits/.test(textOf(refused))
-    && textOf(byId(rx, 'mask-state')[0]) === 'UNSAVED edits' && /Continuing from version REVMASK_0/.test(textOf(byId(rx, 'continuing')[0]))
-    && byId(rx, 'latest-version')[0] && /Latest version REVMASK_1/.test(textOf(byId(rx, 'latest-version')[0])),
-  'Refresh found REVMASK_1 but does not drop the unsaved edit: it says so, and the edit still continues from REVMASK_0');
+  await openDetails(rx);
+  const versionsNow = has(rx, /^Latest version REVMASK_1$/) && has(rx, /^Edits continue from version REVMASK_0$/);
+  await closeDetails(rx);
+  check('V4p', refused && /^Another reviewer saved a newer version, and your edits continue from an older one\. Cancel the edits/.test(textOf(refused))
+    && textOf(byId(rx, 'mask-state')[0]) === 'Unsaved edits' && versionsNow,
+  'Refresh found REVMASK_1 but does not drop the unsaved edit: it says so in words, and the edit still continues from REVMASK_0');
   await pressExact(rx, 'Save');
   await answerAlert('Save correction?', 'OK');
   await tick(100);
-  check('V4p', /latest version is REVMASK_1; this session continues from REVMASK_0/.test(textOf(byId(rx, 'notice')[0])) && bx.writes().length === sentAfterRefresh,
+  check('V4p', /^Another reviewer saved a newer version, and these edits continue from an older one\./.test(textOf(byId(rx, 'notice')[0])) && bx.writes().length === sentAfterRefresh,
     'saving over the older base is refused on the device: nothing is sent');
   await pressExact(rx, 'Cancel edits');
   await answerAlert('Discard unsaved edits?', 'OK');
@@ -1559,7 +1627,10 @@ function reviewBackend({ seedVersion = false } = {}) {
   await tick(60);
   check('V4p', onScreen(rx, 'SCR-08'), 'with the edit cancelled, Back leaves without asking');
   await toReview(rx);
-  check('V4p', /Continuing from version REVMASK_1/.test(textOf(byId(rx, 'continuing')[0])) && textOf(byId(rx, 'mask-state')[0]) === 'SAVED'
+  await openDetails(rx);
+  const continuesFromB = has(rx, /^Edits continue from version REVMASK_1$/);
+  await closeDetails(rx);
+  check('V4p', continuesFromB && textOf(byId(rx, 'mask-state')[0]) === 'Saved'
     && bx.requests.some((q) => q.path.includes('/reviewed-masks/REVMASK_1/slices/44')) && bx.db.versions.length === 2,
   "reopened, the review continues from REVMASK_1 (read from the server), and the other reviewer's version is untouched");
   await act(async () => { rx.unmount(); });

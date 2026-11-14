@@ -594,6 +594,9 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
       session.reset();
       notice = Object.freeze({ kind: 'info', text: 'Back to the original prediction.' });
     }),
+    // Tap on the message to dismiss it. A new stroke dismisses a finished one too ("saved" must not hang over new edits);
+    // a refusal stays until it is dismissed or the next action replaces it.
+    dismissNotice: () => act(() => { notice = null; }),
     cancel: () => act(() => {
       session.cancel();
       notice = Object.freeze({ kind: 'info', text: 'Unsaved changes discarded.' });
@@ -633,7 +636,13 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     fitView() { fitView(); emit(); },
     // Touches, already in canvas coordinates.
     touch: Object.freeze({
-      grant(points) { if ((editable() && !sourceOnly) || mode === MODE.PAN) { gesture.grant(points); emit(); } },
+      grant(points) {
+        if ((editable() && !sourceOnly) || mode === MODE.PAN) {
+          gesture.grant(points);
+          if (gesture.stroking && notice && notice.kind !== 'refused') notice = null;
+          emit();
+        }
+      },
       fingers(points) { gesture.fingers(points); emit(); },
       move(points) { gesture.move(points); emit(); },
       release() { gesture.release(); emit(); },

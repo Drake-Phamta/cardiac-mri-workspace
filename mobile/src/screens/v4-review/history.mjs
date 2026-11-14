@@ -47,6 +47,7 @@ function describe(row, slices) {
 function line(row, what) {
   return Object.freeze({
     key: `${row.revision}:${row.action}`,
+    revision: row.revision,
     what,
     reason: typeof row.reason === 'string' && row.reason !== '' ? row.reason : null,
     who: reviewerLabel(row.reviewer_id),

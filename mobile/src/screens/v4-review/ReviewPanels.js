@@ -1,0 +1,145 @@
+// The review part of SCR-06, under the drawing tools: the review's status as a row, the actions that change it
+// (Accept, Flag, Not reviewed), the box that asks why before a flag, the history as rows, and "New finding here".
+// What each does is decided by the controller (ctl) and the model (review.mjs); this only draws and forwards taps.
+
+import React from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { RECOVERY, STATE } from '../../api/states.mjs';
+import { Button, Tag } from '../../components/Controls';
+import { IconChevronDown, IconChevronUp } from '../../components/icons';
+import ListRow, { SectionLabel } from '../../components/ListRow';
+import { StatePanel } from '../../components/StateView';
+import { color, HAIRLINE, radius, space, type } from '../../components/theme';
+import confirm from './confirm';
+import { statusWord } from './format.mjs';
+import NoteCheck from './NoteCheck';
+
+// The buttons that change the status. CORRECTED is not one of them: only a save reaches it.
+const ACTION_LABEL = Object.freeze({ ACCEPTED: 'Accept', FLAGGED: 'Flag', NOT_REVIEWED: 'Not reviewed' });
+
+// Flag asks why first. The reason is checked like a note: required, at most 500 characters, and a warning when
+// it may hold a personal detail.
+function FlagBox({ ctl, flag, transition, writable }) {
+  const send = () => {
+    if (transition && transition.confirm) {
+      confirm('Flag?', 'This review was Accepted. Flagging it keeps the earlier decision in the review history.',
+        () => ctl.submitFlag({ confirmed: true }));
+    } else ctl.submitFlag();
+  };
+  return (
+    <View style={s.flag} testID="flag-box">
+      <Text style={s.flagAsk}>Why flag this prediction?</Text>
+      <TextInput
+        style={s.input}
+        value={flag.text}
+        onChangeText={(v) => ctl.setFlagReason(v)}
+        placeholder="What is wrong on the image, and where (required)"
+        placeholderTextColor={color.t3}
+        multiline
+        accessibilityLabel="Flag reason"
+      />
+      <NoteCheck check={flag.check} />
+      <View style={s.buttons}>
+        <Button label="Cancel" variant="secondary" onPress={() => ctl.cancelFlag()} />
+        <Button label={flag.check.warnings.length ? 'Flag anyway' : 'Flag with this reason'}
+          disabled={!flag.canSubmit || !writable} onPress={send} />
+      </View>
+    </View>
+  );
+}
+
+// Who changed the review, what and when, newest first, one row each. The reviewer is the project alias the server
+// recorded. The mask id and the full time of an entry are in the Details sheet.
+function HistoryRows({ ctl, history }) {
+  const failed = history.view && history.view.state !== STATE.SUCCESS;
+  return (
+    <View testID="history">
+      {!history.view && <Text style={s.hint}>Loading the history…</Text>}
+      {failed && (
+        <StatePanel view={history.view} what="the review history" compact
+          onAction={(id) => (id === RECOVERY.BACK ? ctl.toggleHistory() : ctl.retryHistory())} />
+      )}
+      {history.lines.map((l) => (
+        <View key={l.key} style={s.event}>
+          <View style={s.eventHead}>
+            <Text style={s.eventWhat}>{l.what}</Text>
+            <Text style={s.eventWhen}>{l.short}</Text>
+          </View>
+          {l.reason && <Text style={s.eventReason}>Reason: {l.reason}</Text>}
+          <Text style={s.eventWho}>{l.who}</Text>
+        </View>
+      ))}
+      {history.view && !failed && history.lines.length === 0 && <Text style={s.hint}>Nothing recorded yet.</Text>}
+    </View>
+  );
+}
+
+// st: the controller's state; guarded: the shell lets this screen ask before it is left;
+// onNewFinding: opens SCR-08 with this slice.
+export default function ReviewPanels({ ctl, st, guarded, onNewFinding }) {
+  const r = st.review;
+  const writable = r.canWrite && !st.busy;
+  const askStatus = (t) => {
+    if (t.confirm) {
+      confirm(`${ACTION_LABEL[t.to]}?`, `This review was Accepted. Changing it to ${statusWord(t.to)} keeps the earlier decision in the history.`,
+        () => ctl.setStatus(t.to, { confirmed: true }));
+    } else ctl.setStatus(t.to);
+  };
+  const flagTransition = r.transitions.find((t) => t.to === 'FLAGGED');
+  return (
+    <View style={s.root}>
+      <SectionLabel title="Review" />
+      <ListRow
+        variant="nav"
+        title="Status"
+        divider="top"
+        testID="review-status"
+        trailing={<Tag label={statusWord(r.status)} tone={r.status === 'FLAGGED' ? 'warn' : 'neutral'} />}
+      />
+      <View style={s.buttons}>
+        {r.transitions.filter((t) => ACTION_LABEL[t.to]).map((t) => (
+          <Button key={t.to} label={ACTION_LABEL[t.to]} variant={t.to === 'FLAGGED' && st.flag ? 'primary' : 'secondary'}
+            disabled={!writable || !t.ok} onPress={() => (t.to === 'FLAGGED' ? ctl.startFlag() : askStatus(t))} />
+        ))}
+      </View>
+      {r.transitions.some((t) => t.code === 'CORRECTED_BY_COMMIT_ONLY') && (
+        <Text style={s.hint}>Saving a correction marks the review Corrected.</Text>
+      )}
+      {st.flag && <FlagBox ctl={ctl} flag={st.flag} writable={writable} transition={flagTransition} />}
+
+      <ListRow
+        variant="nav"
+        title="History"
+        divider="both"
+        chevron={false}
+        trailing={st.history.open ? <IconChevronUp size={20} color={color.t3} /> : <IconChevronDown size={20} color={color.t3} />}
+        onPress={() => ctl.toggleHistory()}
+        testID="history-toggle"
+      />
+      {st.history.open && <HistoryRows ctl={ctl} history={st.history} />}
+
+      <View style={s.buttons}>
+        <Button label="New finding here" variant="quiet" disabled={!guarded && !st.canLeave} onPress={onNewFinding} />
+      </View>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { gap: space.s },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s },
+  hint: { ...type.caption, color: color.t3 },
+  flag: { gap: space.s, paddingVertical: space.s },
+  flagAsk: { ...type.body, fontWeight: '500', color: color.t1 },
+  input: {
+    minHeight: 72, ...type.body, color: color.t1, backgroundColor: color.field, borderRadius: radius.m,
+    paddingHorizontal: space.m, paddingVertical: space.m, textAlignVertical: 'top',
+  },
+  event: { paddingVertical: space.s, gap: 2, borderBottomWidth: HAIRLINE, borderColor: color.hair },
+  eventHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.m },
+  eventWhat: { ...type.body, color: color.t1, flexShrink: 1 },
+  eventWhen: { ...type.caption, color: color.t2, fontVariant: ['tabular-nums'] },
+  eventReason: { ...type.secondary, lineHeight: 18, color: color.t2 },
+  eventWho: { ...type.caption, color: color.t3 },
+});

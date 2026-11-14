@@ -12,6 +12,7 @@ import {
 } from '../src/screens/v4-review/reviewScreen.mjs';
 import { brushRing, brushSizePx, footprint, RADII } from '../src/screens/v4-review/brush.mjs';
 import { outlinePath } from '../src/screens/v4-review/outline.mjs';
+import { reviewDetailSections } from '../src/screens/v4-review/reviewDetails.mjs';
 import { generatedBundleJson, readContractJson } from './_helpers.mjs';
 import { drive, patchedClient } from './_v4_drive.mjs';
 
@@ -294,4 +295,42 @@ test('RU12 B7: a canvas that changes size refits a view that was still "fit", an
   assert.equal(ctl.getState().transform.zoom, zoomed.zoom, 'zoomed by the user: left alone');
   ctl.fitView();
   assert.equal(ctl.getState().transform.zoom, fitTransform(W, H, 576, 576).zoom, 'Fit works as before');
+});
+
+test('RU13 the Details sheet holds what the page leaves out: ids, revision, the slice both ways, the full history', async () => {
+  const ctl = await readyScreen();
+  ctl.toggleHistory();
+  const want = ctl.getState().wants.history;
+  await ctl.provideHistory(1, await fixtureRuntime().client.call('review_history_list', { review_id: want.reviewId }));
+  const sections = reviewDetailSections(ctl.getState());
+  const lines = sections.flatMap((x) => [...x.lines]);
+  assert.deepEqual(sections.map((x) => x.title), ['This review', 'Where', 'Versions', 'History, in full']);
+  assert.ok(lines.includes(`Review ${ctl.getState().review.reviewId}`));
+  assert.ok(lines.includes('Status Not reviewed (revision 1)'));
+  assert.ok(lines.includes(`Experiment ${RUN.experiment_id}`));
+  assert.ok(lines.includes('Slice 45 of 88 (z = 44)'));
+  assert.ok(lines.some((l) => /^Latest version /.test(l) || l === 'No version saved yet'));
+  assert.ok(lines.some((l) => /^Revision \d+ · 2026-10-01 09:00 UTC · project-reviewer · Review opened$/.test(l)));
+  assert.equal(new Set(lines).size, lines.length, 'no line repeats (the sheet keys its lines by their text)');
+});
+
+test('RU14 a message is dismissed by a tap, and a new stroke dismisses a finished one', async () => {
+  const ctl = await readyScreen();
+  ctl.setRadius(3);
+  ctl.touch.grant([at(380, 276)]);
+  ctl.touch.release();
+  let s = await ctl.save();
+  assert.equal(s.notice.kind, 'saved');
+  ctl.touch.grant([at(450, 300)]);
+  assert.equal(ctl.getState().notice, null, 'a stroke starts: "saved" does not hang over the new edit');
+  ctl.touch.release();
+
+  const other = await readyScreen();
+  other.setRadius(3);
+  other.touch.grant([at(380, 276)]);
+  other.touch.release();
+  s = await other.save();
+  assert.equal(s.notice.kind, 'saved');
+  other.dismissNotice();
+  assert.equal(other.getState().notice, null, 'a tap on the message dismisses it');
 });
