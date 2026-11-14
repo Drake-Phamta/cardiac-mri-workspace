@@ -1,103 +1,179 @@
-// SCR-08 Findings: lists findings newest first with their status and evidence (case, slice, run), filters them
-// by status and type, exports the list shown as a PDF, opens the evidence location, and creates a new finding when
-// opened from a case slice. The logic is in findings.mjs; this file reads the list with useCall, hands it to the
-// controller and draws its state.
+// SCR-08 Findings, Direction A: a dense list of findings (newest first), filter tabs for the status and chips for
+// the type, Export PDF, and a sheet for one finding with its actions and, in full, its ids. A finding is created
+// from a case slice (the route carries the case and slice, for example from SCR-06). The logic is in
+// findings.mjs; this file reads the list with useCall, hands it to the controller and draws its state.
 
-import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
-import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { FlatList, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
 import { RECOVERY } from '../../api/states.mjs';
 import { useCall } from '../../api/RuntimeContext';
+import { Button, SegmentedControl, Tag } from '../../components/Controls';
+import { DetailLine, Sheet } from '../../components/DetailsSheet';
+import { IconAlert, IconChevronRight } from '../../components/icons';
+import { SectionLabel } from '../../components/ListRow';
 import StateView, { StatePanel } from '../../components/StateView';
-import { color, font, MIN_TOUCH, radius, space } from '../../components/theme';
+import { color, HAIRLINE, MIN_TOUCH, radius, space, type } from '../../components/theme';
 import {
-  ALL, createFindingsScreen, evidenceLine, FINDING_TYPE, STATUS_LABEL, TYPE_LABEL, typeLabel,
+  ALL, createFindingsScreen, detailLines, FINDING_TYPE, STATUS_LABEL, TYPE_LABEL, typeLabel, whereLine,
 } from './findings.mjs';
+import { sliceNumber } from './format.mjs';
+import Notice from './Notice';
 import NoteCheck from './NoteCheck';
 import { pdfPrinter } from './pdfExport';
 import { PREDICTION_VARIANT } from '../../lib/caseMode.mjs';
 
-function Btn({ label, onPress, disabled, active }) {
+// An open finding is the one that needs attention (amber); a resolved one is quiet. Always in words too.
+const statusTag = (status) => <Tag label={STATUS_LABEL[status] || 'No status'} tone={status === 'OPEN' ? 'warn' : 'neutral'} />;
+
+// All 3 | Open 2 | Resolved 1: text tabs with a muted count, the selected one underlined (the case list's tabs).
+function FilterTabs({ counts, value, onChange }) {
+  const tabs = [{ key: ALL, label: 'All', n: counts.all }]
+    .concat(Object.keys(STATUS_LABEL).map((k) => ({ key: k, label: STATUS_LABEL[k], n: counts.status[k] })));
+  return (
+    <View style={s.tabs} accessibilityRole="tablist">
+      {tabs.map((t) => {
+        const on = value === t.key;
+        return (
+          <TouchableOpacity
+            key={t.key}
+            style={[s.tab, on && s.tabOn]}
+            onPress={() => onChange(t.key)}
+            hitSlop={{ top: 2, bottom: 2, left: 4, right: 4 }}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+          >
+            <Text style={[s.tabT, on && s.tabTOn]}>{t.label} <Text style={s.tabN}>{t.n}</Text></Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+// One type, as a chip: "Under-segmentation 1". The selected chip is accent on accent-soft, as a selected segment is.
+function TypeChip({ label, count = null, selected, onPress }) {
   return (
     <TouchableOpacity
-      style={[s.btn, active && s.btnActive, disabled && s.btnOff]}
+      style={[s.chip, selected && s.chipOn]}
       onPress={onPress}
-      disabled={disabled}
+      hitSlop={{ top: 8, bottom: 8, left: 0, right: 0 }}
       accessibilityRole="button"
-      accessibilityState={{ disabled: Boolean(disabled), selected: Boolean(active) }}
+      accessibilityState={{ selected }}
     >
-      <Text style={[s.btnT, active && s.btnTActive]}>{label}</Text>
+      <Text style={[s.chipT, selected && s.chipTOn]}>
+        {label}{count === null ? '' : ' '}{count === null ? null : <Text style={s.chipN}>{count}</Text>}
+      </Text>
     </TouchableOpacity>
   );
 }
 
-function Chip({ label, active, onPress }) {
-  return (
-    <TouchableOpacity
-      style={[s.chip, active && s.chipActive]}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected: Boolean(active) }}
-    >
-      <Text style={[s.chipT, active && s.chipTActive]}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
-// Above the list: the filter chips (each with its count over the whole list) and Export PDF.
+// Above the list: the status tabs, the type chips (each with its count over the whole list) and Export PDF.
 function ListTools({ ctl, st }) {
   const { counts, filter } = st;
   return (
-    <View style={s.tools}>
-      <View style={s.chips}>
-        <Text style={s.chipsLabel}>Status</Text>
-        <Chip label={`All (${counts.all})`} active={filter.status === ALL} onPress={() => ctl.setFilter({ status: ALL })} />
-        {Object.keys(STATUS_LABEL).map((k) => (
-          <Chip key={k} label={`${STATUS_LABEL[k]} (${counts.status[k]})`} active={filter.status === k}
-            onPress={() => ctl.setFilter({ status: k })} />
-        ))}
-      </View>
-      <View style={s.chips}>
-        <Text style={s.chipsLabel}>Type</Text>
-        <Chip label="All types" active={filter.type === ALL} onPress={() => ctl.setFilter({ type: ALL })} />
+    <View>
+      <FilterTabs counts={counts} value={filter.status} onChange={(status) => ctl.setFilter({ status })} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipScroll} contentContainerStyle={s.chips}>
+        <TypeChip label="All types" selected={filter.type === ALL} onPress={() => ctl.setFilter({ type: ALL })} />
         {Object.keys(FINDING_TYPE).map((k) => (
-          <Chip key={k} label={`${TYPE_LABEL[k]} (${counts.type[k]})`} active={filter.type === k}
+          <TypeChip key={k} label={TYPE_LABEL[k]} count={counts.type[k]} selected={filter.type === k}
             onPress={() => ctl.setFilter({ type: k })} />
         ))}
-      </View>
-      <View style={s.exportRow}>
-        <Text style={s.shownT}>{st.shown.length} of {counts.all} shown · newest first</Text>
-        <Btn label={st.busy === 'export' ? 'Opening…' : 'Export PDF'} disabled={!st.pdfAvailable || Boolean(st.busy)}
-          onPress={() => ctl.exportPdf()} />
+      </ScrollView>
+      <View style={s.control}>
+        <Text style={s.shown}>{st.shown.length} of {counts.all} shown · newest first</Text>
+        <Button label={st.busy === 'export' ? 'Opening…' : 'Export PDF'} variant="secondary"
+          disabled={!st.pdfAvailable || Boolean(st.busy)} onPress={() => ctl.exportPdf()} />
       </View>
       <Text style={s.hint}>
         {st.pdfAvailable
           ? 'The PDF lists the findings shown: case IDs, slices, types and notes, no image.'
-          : 'Export PDF needs the next app build (expo-print). Everything else works.'}
+          : 'PDF export is not available in this version of the app.'}
       </Text>
     </View>
   );
 }
 
+// One finding: its type and status, where it is, and the start of the note. Tap for the sheet.
+function FindingRow({ item, onPress }) {
+  const f = item.finding;
+  return (
+    <TouchableOpacity
+      style={s.row}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${typeLabel(f.type)}, ${STATUS_LABEL[f.status] || 'no status'}, ${whereLine(f)}`}
+    >
+      <View style={s.rowBody}>
+        <View style={s.rowHead}>
+          <Text style={s.rowType} numberOfLines={1}>{typeLabel(f.type)}</Text>
+          {statusTag(f.status)}
+          {!item.ok ? <IconAlert size={16} strokeWidth={2} color={color.danger} /> : null}
+        </View>
+        <Text style={s.rowWhere}>{whereLine(f)}</Text>
+        {f.note ? <Text style={s.rowNote} numberOfLines={2}>{f.note}</Text> : null}
+      </View>
+      <IconChevronRight size={16} color={color.t3} />
+    </TouchableOpacity>
+  );
+}
+
+// One finding in full: the whole note, what can be done with it, and every id (the only place they are written).
+function FindingSheet({ item, ctl, st, nav, onClose }) {
+  const f = item ? item.finding : null;
+  const open = f ? ctl.routeTo(f.findingId) : null;
+  const review = f ? ctl.reviewRouteTo(f.findingId) : null;
+  const go = (route) => { onClose(); nav.push(route.screenId, route.params); };
+  return (
+    <Sheet visible={Boolean(f)} onClose={onClose} title={f ? typeLabel(f.type) : ''} testID="finding-sheet">
+      {f ? (
+        <>
+          <View style={s.sheetTop}>
+            <View style={s.rowHead}>{statusTag(f.status)}</View>
+            <Text style={s.sheetWhere}>{whereLine(f)}</Text>
+            {f.note ? <Text style={s.sheetNote} selectable>{f.note}</Text> : <Text style={s.hint0}>No note.</Text>}
+            {!item.ok ? item.problems.map((p) => <Text key={p} style={s.problem}>{p}</Text>) : null}
+          </View>
+          <View style={s.actions}>
+            <Button label="Open evidence" block disabled={!open} onPress={() => go(open)} />
+            {review ? <Button label="Review / correct" variant="secondary" block onPress={() => go(review)} /> : null}
+            <Button label={f.status === 'RESOLVED' ? 'Reopen' : 'Resolve'} variant="secondary" block
+              disabled={!f.revision || Boolean(st.busy)}
+              onPress={() => ctl.setStatus(f.findingId, f.status === 'RESOLVED' ? 'OPEN' : 'RESOLVED')} />
+            {!open ? <Text style={s.hint0}>This finding records no case and slice, so there is no evidence to open.</Text> : null}
+          </View>
+          <View style={s.details}>
+            <SectionLabel title="Details" />
+            {detailLines(f).map((line) => <DetailLine key={line}>{line}</DetailLine>)}
+          </View>
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+// The form for a new finding, shown when the route carries a case and slice.
 function CreateForm({ ctl, st }) {
   const c = st.context;
+  const where = [c.caseId, `Slice ${sliceNumber(c.sliceIndex)}`, st.form.variant].filter(Boolean).join(' · ');
   return (
-    <View style={s.card}>
-      <Text style={s.h2}>New finding</Text>
-      <Text style={s.mono}>
-        {c.caseId} · slice {c.sliceIndex}{c.runId ? ` · run ${c.runId}` : ''}{st.form.variant ? ` · ${st.form.variant}` : ''}
-      </Text>
+    <View style={s.form} testID="finding-form">
+      <SectionLabel title="New finding" meta={where} />
       {st.needsVariant && (
-        <View style={s.row}>
-          <Text style={s.hint}>Which prediction was on screen?</Text>
-          {Object.keys(PREDICTION_VARIANT).map((v) => (
-            <Btn key={v} label={v} active={st.form.variant === v} onPress={() => ctl.setVariant(v)} />
-          ))}
+        <View style={s.formRow}>
+          <Text style={s.formAsk}>Which prediction was on screen?</Text>
+          <SegmentedControl
+            label="Prediction"
+            options={Object.keys(PREDICTION_VARIANT).map((v) => ({ value: v, label: v }))}
+            value={st.form.variant}
+            onChange={(v) => ctl.setVariant(v)}
+          />
         </View>
       )}
-      <View style={s.row}>
+      <View style={s.formChips}>
         {Object.keys(FINDING_TYPE).map((t) => (
-          <Btn key={t} label={TYPE_LABEL[t]} active={st.form.type === t} onPress={() => ctl.setType(t)} />
+          <TypeChip key={t} label={TYPE_LABEL[t]} selected={st.form.type === t} onPress={() => ctl.setType(t)} />
         ))}
       </View>
       <TextInput
@@ -105,19 +181,18 @@ function CreateForm({ ctl, st }) {
         value={st.form.note}
         onChangeText={(v) => ctl.setNote(v)}
         placeholder="Note: what you see on the image, and where"
-        placeholderTextColor={color.textFaint}
+        placeholderTextColor={color.t3}
         multiline
         accessibilityLabel="Finding note"
       />
       <NoteCheck check={st.noteCheck} />
-      <Btn
+      <Button
         label={st.busy === 'create' ? 'Saving…' : st.noteCheck.warnings.length ? 'Create anyway' : 'Create finding'}
-        active
         disabled={!st.canSubmit}
         onPress={() => ctl.submit()}
       />
-      {!st.form.type && <Text style={s.hint}>Choose a type first.</Text>}
-      {st.needsVariant && !st.form.variant && <Text style={s.hint}>Choose the prediction variant (the finding names a run).</Text>}
+      {!st.form.type && <Text style={s.hint0}>Choose a type first.</Text>}
+      {st.needsVariant && !st.form.variant && <Text style={s.hint0}>Choose the prediction that was on screen.</Text>}
     </View>
   );
 }
@@ -125,44 +200,22 @@ function CreateForm({ ctl, st }) {
 export default function FindingsScreen({ runtime, nav, params }) {
   const ctl = useMemo(() => createFindingsScreen({ runtime, params, printer: pdfPrinter }), [runtime, params]);
   const [, tick] = useReducer((n) => n + 1, 0);
+  const [openId, setOpenId] = useState(null); // the finding whose sheet is open
   useEffect(() => ctl.subscribe(tick), [ctl]);
   const list = useCall(runtime.client, 'findings_list', {});
   useEffect(() => { ctl.provideList(list.view); }, [list.view, ctl]);
   const st = ctl.getState();
   const refetch = list.refetch;
+  const opened = openId ? st.items.find((e) => e.finding.findingId === openId) || null : null;
 
   const onAction = useCallback((id) => {
     if (id === RECOVERY.BACK) nav.pop();
     else if (id === RECOVERY.REFRESH || id === RECOVERY.RETRY) refetch();
   }, [refetch, nav]);
 
-  const renderItem = ({ item }) => {
-    const f = item.finding;
-    const open = ctl.routeTo(f.findingId);
-    const review = ctl.reviewRouteTo(f.findingId);
-    return (
-      <View style={s.card}>
-        <View style={s.itemHead}>
-          <Text style={s.type}>{typeLabel(f.type)}</Text>
-          <Text style={[s.status, f.status === 'RESOLVED' ? s.resolved : s.open]}>{f.status}</Text>
-        </View>
-        {f.note ? <Text style={s.body}>{f.note}</Text> : null}
-        <Text style={s.mono}>{evidenceLine(f)}</Text>
-        {!item.ok && item.problems.map((p) => <Text key={p} style={s.problem}>{p}</Text>)}
-        <View style={s.row}>
-          <Btn label="Open evidence" disabled={!open} onPress={() => nav.push(open.screenId, open.params)} />
-          <Btn label={f.status === 'RESOLVED' ? 'Reopen' : 'Resolve'} disabled={!f.revision || Boolean(st.busy)}
-            onPress={() => ctl.setStatus(f.findingId, f.status === 'RESOLVED' ? 'OPEN' : 'RESOLVED')} />
-          {review && <Btn label="Review / correct" onPress={() => nav.push(review.screenId, review.params)} />}
-        </View>
-        {!open && <Text style={s.hint}>This finding records no case and slice, so there is no evidence location to open.</Text>}
-      </View>
-    );
-  };
-
   return (
     <View style={s.root}>
-      {st.notice && <Text style={[s.notice, st.notice.kind === 'refused' && s.noticeWarn]}>{st.notice.text}</Text>}
+      {st.notice && <Notice notice={st.notice} style={s.notice} />}
       {st.actionView && (
         <View style={s.banner}><StatePanel view={st.actionView} what="the finding" onAction={onAction} compact /></View>
       )}
@@ -173,19 +226,22 @@ export default function FindingsScreen({ runtime, nav, params }) {
             style={s.flex}
             data={st.shown}
             keyExtractor={(item, i) => `${item.finding.findingId || 'finding'}#${i}`}
-            renderItem={renderItem}
-            contentContainerStyle={s.list}
+            renderItem={({ item }) => <FindingRow item={item} onPress={() => setOpenId(item.finding.findingId)} />}
             ListHeaderComponent={<ListTools ctl={ctl} st={st} />}
             ListEmptyComponent={(
-              <Text style={s.hint}>
-                {st.counts.all === 0
-                  ? 'No findings yet. Create one from a case slice — in Review / Correction, tap "New finding here".'
-                  : 'No finding matches these filters.'}
-              </Text>
+              <View style={s.empty}>
+                <Text style={s.emptyT}>
+                  {st.counts.all === 0 ? 'No findings yet.' : 'No finding matches these filters.'}
+                </Text>
+                {st.counts.all === 0 ? (
+                  <Text style={s.hint0}>Open a slice in Review / Correction and tap New finding here.</Text>
+                ) : null}
+              </View>
             )}
           />
         )}
       </StateView>
+      <FindingSheet item={opened} ctl={ctl} st={st} nav={nav} onClose={() => setOpenId(null)} />
     </View>
   );
 }
@@ -193,47 +249,58 @@ export default function FindingsScreen({ runtime, nav, params }) {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.bg },
   flex: { flex: 1 },
-  list: { padding: space.m, gap: space.m },
-  card: {
-    backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: space.m,
-    gap: space.xs, marginHorizontal: space.m, marginTop: space.m,
-  },
-  h2: { color: color.text, fontSize: font.h2, fontWeight: '700' },
-  itemHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  type: { color: color.text, fontSize: font.h2, fontWeight: '700' },
-  status: { fontFamily: font.mono, fontSize: font.small, fontWeight: '700', borderWidth: 1, borderRadius: 6, paddingHorizontal: space.s },
-  open: { color: color.warn, borderColor: color.warn },
-  resolved: { color: color.ok, borderColor: color.ok },
-  body: { color: color.text, fontSize: font.body },
-  mono: { color: color.textDim, fontFamily: font.mono, fontSize: font.small },
-  problem: { color: color.danger, fontSize: font.small },
-  hint: { color: color.textDim, fontSize: font.small, paddingHorizontal: space.m },
-  notice: { color: color.ok, fontSize: font.small, paddingHorizontal: space.m, paddingTop: space.s },
-  banner: { paddingHorizontal: space.m, paddingTop: space.s },
-  noticeWarn: { color: color.warn },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.xs },
-  input: {
-    minHeight: 64, color: color.text, borderColor: color.control, borderWidth: 1, borderRadius: 8, padding: space.s,
-    fontSize: font.body, textAlignVertical: 'top',
-  },
-  btn: {
-    minHeight: MIN_TOUCH, paddingHorizontal: space.m, borderRadius: 8, borderWidth: 1,
-    borderColor: color.control, backgroundColor: color.surfaceHi, alignItems: 'center', justifyContent: 'center',
-  },
-  tools: { gap: space.s },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs },
-  chipsLabel: { color: color.textDim, fontSize: font.small, minWidth: 44 },
+  notice: { paddingHorizontal: space.l, paddingTop: space.s },
+  banner: { paddingHorizontal: space.l, paddingTop: space.s },
+  // filter tabs: 44 dp, a hairline under the row, a 2 dp accent line under the selected tab
+  tabs: { flexDirection: 'row', gap: space.xl, paddingHorizontal: space.l, borderBottomWidth: HAIRLINE, borderColor: color.hair },
+  tab: { minWidth: MIN_TOUCH - 8, height: 44, justifyContent: 'center', borderBottomWidth: 2, borderColor: 'transparent' },
+  tabOn: { borderColor: color.accent },
+  tabT: { ...type.body, fontWeight: '500', color: color.t2 },
+  tabTOn: { color: color.t1 },
+  tabN: { fontWeight: '400', color: color.t3, fontVariant: ['tabular-nums'] },
+  // type chips: a scrolling row, 32 dp high
+  chipScroll: { flexGrow: 0 },
+  chips: { flexDirection: 'row', gap: space.s, paddingHorizontal: space.l, paddingVertical: space.m },
   chip: {
-    minHeight: MIN_TOUCH, paddingHorizontal: space.m, borderRadius: radius.pill, borderWidth: 1, borderColor: color.control,
-    justifyContent: 'center',
+    height: 32, paddingHorizontal: space.m, borderRadius: radius.m, backgroundColor: color.field, justifyContent: 'center',
   },
-  chipActive: { borderColor: color.accent, backgroundColor: color.accentBg },
-  chipT: { color: color.text, fontSize: font.small, fontVariant: font.numeric },
-  chipTActive: { color: color.accent, fontWeight: '700' },
-  exportRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.s },
-  shownT: { color: color.textDim, fontSize: font.small, fontVariant: font.numeric, flexShrink: 1 },
-  btnActive: { borderColor: color.accent, backgroundColor: color.accentBg },
-  btnOff: { opacity: 0.4 },
-  btnT: { color: color.text, fontSize: font.body, fontWeight: '600' },
-  btnTActive: { color: color.accent },
+  chipOn: { backgroundColor: color.accentSoft },
+  chipT: { ...type.secondary, fontWeight: '500', color: color.t2 },
+  chipTOn: { color: color.accent },
+  chipN: { fontWeight: '400', fontVariant: ['tabular-nums'] },
+  control: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.m,
+    paddingHorizontal: space.l, minHeight: 56,
+  },
+  shown: { ...type.secondary, color: color.t2, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  hint: { ...type.caption, color: color.t3, paddingHorizontal: space.l, paddingBottom: space.s },
+  hint0: { ...type.caption, color: color.t3 },
+  // list rows: hairline between them, inset like the case list
+  row: {
+    minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: space.m, paddingVertical: space.m,
+    marginHorizontal: space.l, borderTopWidth: HAIRLINE, borderColor: color.hair,
+  },
+  rowBody: { flex: 1, gap: 2 },
+  rowHead: { flexDirection: 'row', alignItems: 'center', gap: space.s },
+  rowType: { ...type.rowId, color: color.t1, flexShrink: 1 },
+  rowWhere: { ...type.secondary, color: color.t2, fontVariant: ['tabular-nums'] },
+  rowNote: { ...type.secondary, lineHeight: 18, color: color.t2, marginTop: 2 },
+  empty: { paddingHorizontal: space.l, paddingTop: space.l, gap: space.xs },
+  emptyT: { ...type.body, color: color.t1 },
+  // the sheet
+  sheetTop: { gap: space.s },
+  sheetWhere: { ...type.secondary, color: color.t2, fontVariant: ['tabular-nums'] },
+  sheetNote: { ...type.body, color: color.t1 },
+  problem: { ...type.caption, color: color.danger },
+  actions: { gap: space.s },
+  details: { gap: space.xs },
+  // the new-finding form
+  form: { gap: space.m, paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.l, borderBottomWidth: HAIRLINE, borderColor: color.hair },
+  formRow: { gap: space.s },
+  formAsk: { ...type.secondary, color: color.t2 },
+  formChips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
+  input: {
+    minHeight: 88, ...type.body, color: color.t1, backgroundColor: color.field, borderRadius: radius.m,
+    paddingHorizontal: space.m, paddingVertical: space.m, textAlignVertical: 'top',
+  },
 });

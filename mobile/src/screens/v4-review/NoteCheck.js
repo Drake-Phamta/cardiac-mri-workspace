@@ -4,7 +4,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { color, font } from '../../components/theme';
+import { color, type } from '../../components/theme';
 import { noteMessage } from './notes.mjs';
 
 export default function NoteCheck({ check }) {
@@ -19,7 +19,7 @@ export default function NoteCheck({ check }) {
 
 const s = StyleSheet.create({
   box: { gap: 2 },
-  count: { color: color.textDim, fontSize: font.small, textAlign: 'right', fontVariant: font.numeric },
+  count: { ...type.caption, color: color.t3, textAlign: 'right', fontVariant: ['tabular-nums'] },
   over: { color: color.danger },
-  warn: { color: color.warn, fontSize: font.small },
+  warn: { ...type.caption, color: color.warn },
 });
