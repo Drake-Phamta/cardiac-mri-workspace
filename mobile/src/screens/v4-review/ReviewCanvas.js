@@ -171,6 +171,7 @@ export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HE
       tool: st.brush ? st.brush.tool : null,
       px: st.brushPx,
       strokes: st.brush ? st.brush.undoDepth : 0,
+      slices: st.brush ? st.brush.loadedSlices.length : 0,
       runs: layers ? layers.saved.length + layers.unsaved.length : 0,
       mode: st.fixture ? 'fixture' : 'live',
     });

@@ -1658,7 +1658,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     const lines = logs.filter((l) => l.startsWith('CMW_STROKE '));
     const rec = lines.length ? JSON.parse(lines[0].slice(11)) : null;
     check('V4st', lines.length === 1 && rec.stroke === 1 && rec.tool === 'add' && rec.px === 5 && rec.end === 'release' && rec.mode === 'live' && rec.dev === false
-      && Number.isFinite(rec.ms_to_frame) && rec.ms_to_frame >= 0 && rec.runs_end >= rec.runs_start && rec.moves === 0 && rec.strokes_before === 0
+      && Number.isFinite(rec.ms_to_frame) && rec.ms_to_frame >= 0 && rec.runs_end >= rec.runs_start && rec.moves === 0 && rec.strokes_before === 0 && rec.slices_open === 1
       && !/CASE_|RUN_|REVIEW|REVMASK|sha256|https?:/.test(lines[0]),
     `one stroke, one CMW_STROKE line: ${lines[0] || '-'}`);
   }

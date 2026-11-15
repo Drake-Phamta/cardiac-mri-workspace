@@ -2,14 +2,16 @@
 // for the slice switches (CMW_SLICE): the screen works without it, and the phone computes nothing but the numbers of one stroke.
 //
 // One line per stroke, written when the stroke has ended and its last frame has been shown:
-//   CMW_STROKE {"stroke","slice","tool","px","strokes_before","runs_start","runs_end","ms_to_frame","moves","move_p50","move_p95",
-//               "move_max","frames","gap_p50","gap_max","end","dev","mode"}
+//   CMW_STROKE {"stroke","slice","tool","px","strokes_before","slices_open","runs_start","runs_end","ms_to_frame","moves","move_p50",
+//               "move_p95","move_max","frames","gap_p50","gap_max","end","dev","mode"}
 //   ms_to_frame   from the gesture's start in JS (onPanResponderGrant) to the first requestAnimationFrame callback after the
 //                 state update that drew the first stamp: the first frame that shows the stroke
 //   move_*        the same for every later move of the finger: from the move event to the frame after the update (ms)
 //   gap_*         the time between two of those frames while the stroke goes on: 16.7 ms is 60 Hz, 50 ms is 20 Hz (ms)
-//   strokes_before / runs_start / runs_end   how many strokes were already committed (the undo depth), and how many row runs the
-//                 edit layers held when the stroke began and when it ended: what the per-frame cost is read against
+//   strokes_before / slices_open / runs_start / runs_end   how many strokes were already committed (the undo depth), how many slices
+//                 the session holds open (every slice the person has stepped to), and how many row runs the edit layers held when the
+//                 stroke began and when it ended: what the per-frame cost is read against. A stroke's cost must not rise with
+//                 slices_open (device session 2026-11-15, r6: 39 ms with one slice open, about 204 ms with seven)
 //   end           release (a clean lift), terminated (the system took the gesture) or rolled_back (a second finger came)
 // The time is read in JS, so it leaves out the touch panel and the delivery of the event to JS, and it ends at the frame callback,
 // up to one frame (16.7 ms at 60 Hz) before the pixels are lit. Nothing identifies a person or a case: no case, run or review id, no
@@ -37,7 +39,7 @@ function summary(values) {
  * The screen calls, around the controller:
  *   touchStart() / touchMove() / touchEnd(how)   in the pan responder, before it hands the touch to the controller
  *   rendered(info)                                in an effect after every render of the canvas, with
- *                                                 { strokeActive, slice, tool, px, strokes, runs, mode }
+ *                                                 { strokeActive, slice, tool, px, strokes, slices, runs, mode }
  * A stroke begins at the render that shows `strokeActive` after a touchStart, and is logged after the frame that follows the
  * touchEnd (or the render that shows the stroke gone, when the controller ended it itself).
  */
@@ -60,6 +62,7 @@ export function createStrokeTimer({ now = defaultNow, raf = defaultRaf, log = (l
       tool: c.tool,
       px: c.px,
       strokes_before: c.strokesBefore,
+      slices_open: c.slicesOpen,
       runs_start: c.runsStart,
       runs_end: c.runsEnd,
       ms_to_frame: c.first === null ? null : round(c.first),
@@ -107,7 +110,7 @@ export function createStrokeTimer({ now = defaultNow, raf = defaultRaf, log = (l
       if (!cur && info.strokeActive && down !== null) {
         cur = {
           t0: down, first: null, lastFrame: null, frames: 0, moves: [], gaps: [], ending: null,
-          slice: info.slice, tool: info.tool, px: info.px, strokesBefore: info.strokes, runsStart: info.runs, runsEnd: info.runs, mode: info.mode,
+          slice: info.slice, tool: info.tool, px: info.px, strokesBefore: info.strokes, slicesOpen: info.slices, runsStart: info.runs, runsEnd: info.runs, mode: info.mode,
         };
         down = null;
       }

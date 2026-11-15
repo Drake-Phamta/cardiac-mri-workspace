@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createStrokeTimer, nearestRank, STROKE_TAG } from '../src/screens/v4-review/strokeTiming.mjs';
-import { BUCKETS, parseStrokes, summarize } from '../scripts/stroke-timing-report.mjs';
+import { BUCKETS, SLICE_BUCKETS, parseStrokes, summarize } from '../scripts/stroke-timing-report.mjs';
 
 // A clock the test moves, and a frame queue it runs by hand (one requestAnimationFrame callback batch per `frame(at)`).
 function rig(dev = false) {
@@ -21,7 +21,7 @@ function rig(dev = false) {
     records: () => lines.map((l) => JSON.parse(l.slice(STROKE_TAG.length + 1))),
   };
 }
-const INFO = { strokeActive: true, slice: 44, tool: 'add', px: 5, strokes: 3, runs: 40, mode: 'live' };
+const INFO = { strokeActive: true, slice: 44, tool: 'add', px: 5, strokes: 3, slices: 4, runs: 40, mode: 'live' };
 
 test('ST1 a stroke is one line: touch to the first frame, each move to its frame, the gap between frames', () => {
   const g = rig();
@@ -39,7 +39,7 @@ test('ST1 a stroke is one line: touch to the first frame, each move to its frame
   assert.match(g.lines[0], /^CMW_STROKE \{/);
   const [r] = g.records();
   assert.deepEqual(r, {
-    stroke: 1, slice: 44, tool: 'add', px: 5, strokes_before: 3, runs_start: 40, runs_end: 64,
+    stroke: 1, slice: 44, tool: 'add', px: 5, strokes_before: 3, slices_open: 4, runs_start: 40, runs_end: 64,
     ms_to_frame: 30, moves: 2, move_p50: 23, move_p95: 43, move_max: 43, frames: 4, gap_p50: 33, gap_max: 50,
     end: 'release', dev: false, mode: 'live',
   });
@@ -87,7 +87,7 @@ test('ST5 the line has numbers, a tool and a mode and nothing that names a perso
   g.timer.touchEnd('release'); g.frame(1032);
   const text = g.lines[0];
   assert.deepEqual(Object.keys(g.records()[0]), [
-    'stroke', 'slice', 'tool', 'px', 'strokes_before', 'runs_start', 'runs_end', 'ms_to_frame', 'moves', 'move_p50', 'move_p95',
+    'stroke', 'slice', 'tool', 'px', 'strokes_before', 'slices_open', 'runs_start', 'runs_end', 'ms_to_frame', 'moves', 'move_p50', 'move_p95',
     'move_max', 'frames', 'gap_p50', 'gap_max', 'end', 'dev', 'mode',
   ]);
   assert.doesNotMatch(text, /CASE_|RUN_|REVIEW|REVMASK|ART_|sha256|https?:|"x"|"y"|"cx"|"cy"/);
@@ -104,7 +104,7 @@ test('ST6 nearest rank is the definition of slice-timing-report', () => {
 // A capture the way logcat prints it: a prefix, then the line.
 const P = '11-15 14:30:01.123  4321  4400 I ReactNativeJS: ';
 const row = (o) => `${P}${STROKE_TAG} ${JSON.stringify({
-  stroke: 1, slice: 44, tool: 'add', px: 5, strokes_before: 0, runs_start: 10, runs_end: 80, ms_to_frame: 60, moves: 5, move_p50: 20,
+  stroke: 1, slice: 44, tool: 'add', px: 5, strokes_before: 0, slices_open: 1, runs_start: 10, runs_end: 80, ms_to_frame: 60, moves: 5, move_p50: 20,
   move_p95: 40, move_max: 45, frames: 6, gap_p50: 17, gap_max: 33, end: 'release', dev: false, mode: 'live', ...o,
 })}`;
 
@@ -134,4 +134,21 @@ test('ST8 too few strokes, or only a DEV build, cannot be judged; DEV strokes ar
   assert.equal(r.verdict, 'CANNOT_JUDGE');
   assert.equal(r.devStrokes, 12);
   assert.equal(r.strokes, 0);
+});
+
+test('ST9 the report also groups by the slices open when the stroke began, and leaves out a capture that has no such field', () => {
+  const rows = [
+    ...Array.from({ length: 4 }, (_, i) => row({ stroke: i + 1, slices_open: 1, ms_to_frame: 40 })),
+    ...Array.from({ length: 3 }, (_, i) => row({ stroke: 5 + i, slices_open: 3, ms_to_frame: 45 })),
+    ...Array.from({ length: 5 }, (_, i) => row({ stroke: 8 + i, slices_open: 8, ms_to_frame: 52 })),
+  ];
+  const r = summarize(parseStrokes(rows.join('\n')));
+  assert.equal(SLICE_BUCKETS.length, 4);
+  assert.deepEqual(r.sliceRows.map((x) => [x.bucket, x.strokes]), [['1 open', 4], ['2-3 open', 3], ['4-6 open', 0], ['7+ open', 5]]);
+  assert.equal(r.sliceRows[3].first.p50, 52);
+  assert.equal(r.rows.reduce((n, x) => n + x.strokes, 0), 12, 'the first table is unchanged');
+  // an older capture: no slices_open, so none of its strokes is put in a bucket
+  const old = summarize(parseStrokes(Array.from({ length: 12 }, (_, i) => row({ stroke: i, slices_open: undefined })).join('\n')));
+  assert.deepEqual(old.sliceRows.map((x) => x.strokes), [0, 0, 0, 0]);
+  assert.equal(old.verdict, 'PASS', 'the verdict does not depend on the field');
 });

@@ -7,9 +7,10 @@
  *   move   move_p95 of each stroke: the worst usual wait of a later move to its frame
  *   gap    gap_p50 of each stroke: the time between frames while painting (16.7 ms = 60 Hz)
  * and a verdict on a release build: PASS when the p95 of `first` and the p95 of `move` are both 100 ms or less, FAIL when either is
- * over, CANNOT_JUDGE with fewer than 10 strokes or without a release-build sample. The times are read in JS, they leave out the
- * touch panel and end at the frame callback (up to one frame before the pixels are lit), so a PASS is "the app answers within
- * 100 ms", and the margin to read it against is one frame.
+ * over, CANNOT_JUDGE with fewer than 10 strokes or without a release-build sample. A second table groups the same strokes by how many
+ * slices were open when they began (1, 2-3, 4-6, 7 or more; the `slices_open` field), because a stroke's time must not rise with it.
+ * The times are read in JS, they leave out the touch panel and end at the frame callback (up to one frame before the pixels are
+ * lit), so a PASS is "the app answers within 100 ms", and the margin to read it against is one frame.
  *
  *   adb logcat --pid <pid> -v threadtime > logcat.txt          (on the laptop; the phone computes nothing)
  *   node mobile/scripts/stroke-timing-report.mjs logcat.txt
@@ -29,6 +30,13 @@ export const BUCKETS = Object.freeze([
   { name: '1-9', from: 1, to: 9 },
   { name: '10-19', from: 10, to: 19 },
   { name: '20+', from: 20, to: Infinity },
+]);
+
+export const SLICE_BUCKETS = Object.freeze([
+  { name: '1 open', from: 1, to: 1 },
+  { name: '2-3 open', from: 2, to: 3 },
+  { name: '4-6 open', from: 4, to: 6 },
+  { name: '7+ open', from: 7, to: Infinity },
 ]);
 
 export function parseStrokes(text) {
@@ -64,11 +72,22 @@ export function summarize(strokes) {
       gap: stats(inBucket.map((s) => s.gap_p50)),
     };
   });
+  // A capture from before the field existed has no `slices_open`: its strokes are left out of this table, not counted as 0.
+  const sliceRows = SLICE_BUCKETS.map((b) => {
+    const inBucket = release.filter((s) => Number.isInteger(s.slices_open) && s.slices_open >= b.from && s.slices_open <= b.to);
+    return {
+      bucket: b.name,
+      strokes: inBucket.length,
+      first: stats(inBucket.map((s) => s.ms_to_frame)),
+      move: stats(inBucket.map((s) => s.move_p95)),
+      gap: stats(inBucket.map((s) => s.gap_p50)),
+    };
+  });
   const first = stats(release.map((s) => s.ms_to_frame));
   const move = stats(release.map((s) => s.move_p95));
   let verdict = 'CANNOT_JUDGE';
   if (release.length >= MIN_STROKES) verdict = first.p95 <= LIMIT_MS && (move.n === 0 || move.p95 <= LIMIT_MS) ? 'PASS' : 'FAIL';
-  return { strokes: release.length, devStrokes: dev, rows, first, move, verdict };
+  return { strokes: release.length, devStrokes: dev, rows, sliceRows, first, move, verdict };
 }
 
 const f = (v) => (v === null ? '-' : String(Math.round(v * 100) / 100));
@@ -81,9 +100,12 @@ function main(argv) {
   const strokes = parseStrokes(text);
   if (!strokes.length) { console.error(`no CMW_STROKE line in ${file}`); return 2; }
   const r = summarize(strokes);
-  for (const row of r.rows) {
-    console.log(`${row.bucket.padEnd(12)} strokes ${String(row.strokes).padStart(3)}  first p50 ${f(row.first.p50)} p95 ${f(row.first.p95)} max ${f(row.first.max)}`
-      + `  move p95 ${f(row.move.p95)} max ${f(row.move.max)}  gap p50 ${f(row.gap.p50)} (ms)`);
+  const line = (row) => console.log(`${row.bucket.padEnd(12)} strokes ${String(row.strokes).padStart(3)}  first p50 ${f(row.first.p50)} p95 ${f(row.first.p95)} max ${f(row.first.max)}`
+    + `  move p95 ${f(row.move.p95)} max ${f(row.move.max)}  gap p50 ${f(row.gap.p50)} (ms)`);
+  for (const row of r.rows) line(row);
+  if (r.sliceRows.some((row) => row.strokes > 0)) {
+    console.log('by slices open when the stroke began:');
+    for (const row of r.sliceRows) if (row.strokes > 0) line(row);
   }
   if (r.devStrokes) console.log(`${r.devStrokes} stroke(s) from a DEV build left out`);
   console.log(`NFR-PERF-003 (p95 <= ${LIMIT_MS} ms, first frame p95 ${f(r.first.p95)}, move p95 ${f(r.move.p95)}, ${r.strokes} strokes): ${r.verdict}`);
