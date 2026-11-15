@@ -255,9 +255,17 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
   const srcSha = [];    // SHA-256 of each source copy, taken at load
   const working = [];   // what strokes write into
   const saved = [];     // the bytes the last successful save committed
+  // The state of an open slice (SOURCE / UNSAVED / SAVED) is found by comparing the whole slice (331 776 bytes at 576 x 576; a slice
+  // that is unchanged is read to its last byte), and state() asks for it after every touch move. Asked of every open slice each time,
+  // a stroke read each slice the person had stepped through, so it got dearer with every slice step (SCR-06 on the phone, 2026-11-15,
+  // r6: 39 ms a stroke on the slice it opened on, about 200 ms after six steps). So the answer is kept for each slice until that
+  // slice's bytes are written (a stamp that changed pixels, a rollback, undo, redo, reset, cancel) or what it is compared with changes
+  // (a save): a touch move then compares the one slice under the finger, however many are open. totals.scans counts the comparisons.
+  const known = [];
+  const changed = (z) => { known[z] = undefined; };
   const uploaded = new Set();
   const history = createHistory();
-  const totals = { strokes: 0, committed: 0, rolledBack: 0, received: 0, applied: 0, outside: 0 };
+  const totals = { strokes: 0, committed: 0, rolledBack: 0, received: 0, applied: 0, outside: 0, scans: 0 };
   let tool = TOOL.ADD;
   let radius = 2;
   let active = null;
@@ -325,6 +333,7 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
     totals.received += s.received;
     totals.applied += s.applied;
     totals.outside += s.outside;
+    if (!r.committed) changed(s.slice); // a rollback wrote the slice back
     return Object.freeze({
       slice: s.slice, tool: s.tool, radius: s.radius, end, committed: r.committed, changed: r.changed,
       received: s.received, applied: s.applied, outside: s.outside,
@@ -346,7 +355,10 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
 
   function sample(u, v, t) {
     if (!active) throw new CoreError('NO_ACTIVE_STROKE', {});
-    return strokeSample(active, working[active.slice], u, v, t, nx, ny);
+    const before = active.indices.length;
+    const c = strokeSample(active, working[active.slice], u, v, t, nx, ny);
+    if (active.indices.length !== before) changed(active.slice); // the stroke lists each pixel it writes
+    return c;
   }
 
   function end(how = END_RELEASE) {
@@ -357,14 +369,20 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
   function restoreAll(from) {
     settle();
     for (const z of loaded()) working[z].set(from(z));
+    known.length = 0;
     history.undo.length = 0;
     history.redo.length = 0;
   }
 
   function maskState(z) {
     requireLoaded(z);
-    if (saved[z]) return sameBytes(working[z], saved[z]) ? MASK_STATE.SAVED : MASK_STATE.UNSAVED;
-    return sameBytes(working[z], src[z]) ? MASK_STATE.SOURCE : MASK_STATE.UNSAVED;
+    if (known[z] !== undefined) return known[z];
+    totals.scans += 1;
+    let now;
+    if (saved[z]) now = sameBytes(working[z], saved[z]) ? MASK_STATE.SAVED : MASK_STATE.UNSAVED;
+    else now = sameBytes(working[z], src[z]) ? MASK_STATE.SOURCE : MASK_STATE.UNSAVED;
+    known[z] = now;
+    return now;
   }
 
   const unsavedSlices = () => loaded().filter((z) => maskState(z) === MASK_STATE.UNSAVED);
@@ -396,6 +414,7 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
 
   function markSaved(prepared, commit = {}) {
     for (const [z, bytes] of prepared.snapshot) saved[z] = bytes;
+    known.length = 0; // what each slice is compared with has changed
     // The commit consumed the server's working copies and is now the version the next edit continues from.
     uploaded.clear();
     // The saved strokes are no longer steps to undo: undoing one would change the saved version on screen without
@@ -458,8 +477,8 @@ export function createBrushSession({ nx, ny, source, base = null } = {}) {
     beginStroke: begin,
     sample,
     endStroke: end,
-    undo: () => { settle(); return undo(history, working); },
-    redo: () => { settle(); return redo(history, working); },
+    undo: () => { settle(); const e = undo(history, working); if (e) changed(e.slice); return e; },
+    redo: () => { settle(); const e = redo(history, working); if (e) changed(e.slice); return e; },
     // Every open slice back to the exact source; the history goes too, since its edits no longer exist.
     reset: () => { restoreAll((z) => src[z]); return state(); },
     // Back to the last save, or to the source when nothing has been saved yet.
