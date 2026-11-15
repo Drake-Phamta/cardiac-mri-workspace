@@ -1,19 +1,23 @@
 // SCR-06 Review / Correction, Direction A "Clinical viewer": the picture fills the screen under the shell's floating
-// app bar (case, "Raw prediction", Info, "more"); over it the review's status as a tag, the drawing tools as a
-// column, and the bottom panel (Slice 45 / 88, Reset, Save, brush size). Ids, revisions and checksums go to the
-// Details sheet behind Info; the review itself (status, history) is a sheet behind the status tag and "more".
+// app bar (case, "Raw prediction", the privacy shield, Info, "more"); over it the review's status as a tag, the drawing
+// tools as a column, and the bottom panel (Slice 45 / 88, Reset, Save, brush size). Ids, revisions and checksums go to
+// the Details sheet behind Info; the review itself (status, history) is a sheet behind the status tag and "more".
 // The logic is in reviewScreen.mjs; this file fetches what the controller asks for (the readers), keeps the leave
-// guard, tells the shell what to show in its bar (nav.setContext) and puts the parts together.
+// guard, tells the shell what to show in its bar (nav.setContext) and puts the parts together. The screen shows the
+// MRI and the masks, so it has Privacy mode like SCR-03 and SCR-04: on by default, the shield in the bar.
 
 import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { RECOVERY, STATE } from '../../api/states.mjs';
 import { decodeMaskPng } from '../../lib/maskPng';
+import { PRIVACY, privacyText } from '../../lib/privacy.mjs';
+import { usePrivacyMode } from '../../lib/screenCapture';
 import { sliceParts } from '../../lib/sliceNumber.mjs';
 import { useCall } from '../../api/RuntimeContext';
 import { Button } from '../../components/Controls';
 import { Sheet } from '../../components/DetailsSheet';
+import { IconShield } from '../../components/icons';
 import StateView, { StatePanel } from '../../components/StateView';
 import { color, radius, size, space, type } from '../../components/theme';
 import { CHROME } from '../../navigation/routes.mjs';
@@ -74,6 +78,8 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   const client = runtime.client;
   const [, tick] = useReducer((n) => n + 1, 0);
   const [reviewOpen, setReviewOpen] = useState(false);
+  // Privacy mode (on by default, remembered for the session): screenshots and casting of this screen show black.
+  const privacy = usePrivacyMode('SCR-06');
   // Every Cancel / OK question of this screen is one sheet, drawn once at the bottom of the screen.
   const [ask, question] = useConfirm();
   useEffect(() => ctl.subscribe(tick), [ctl]);
@@ -111,7 +117,11 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   // sections and the "more" button are memoized.
   const openReview = useCallback(() => setReviewOpen(true), []);
   const overflow = useMemo(() => (ready ? { label: 'Review: status, history, edits and view', onPress: openReview } : null), [ready, openReview]);
-  const sections = ready ? reviewDetailSections(st) : [];
+  const priv = privacyText(privacy.status, privacy.on);
+  const actions = useMemo(() => [{
+    key: 'privacy', icon: IconShield, label: priv.title, active: privacy.status === PRIVACY.PROTECTED, onPress: privacy.toggle,
+  }], [priv.title, privacy.status, privacy.toggle]);
+  const sections = [...(ready ? reviewDetailSections(st) : []), { title: 'Privacy', lines: [priv.title, priv.detail].filter(Boolean) }];
   const sectionsKey = JSON.stringify(sections);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const details = useMemo(() => sections, [sectionsKey]);
@@ -123,8 +133,8 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   else if (ready) subtitle = `${VARIANT_WORD[variant] || variant} prediction · review`;
   useEffect(() => {
     if (typeof nav.setContext !== 'function') return;
-    nav.setContext({ title: caseId || 'Review / Correction', subtitle, overflow, details });
-  }, [nav, caseId, subtitle, overflow, details]);
+    nav.setContext({ title: caseId || 'Review / Correction', subtitle, actions, overflow, details });
+  }, [nav, caseId, subtitle, actions, overflow, details]);
   useEffect(() => () => { if (typeof nav.setContext === 'function') nav.setContext(null); }, [nav]);
 
   const onAction = useCallback((id) => {

@@ -1531,6 +1531,8 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4b', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^Prediction RAW$/) && has(r, /^Status Not reviewed \(revision 1\)$/)
     && has(r, /^Experiment EXP_DEMO$/) && has(r, /^Slice 45 \/ 88 · z 44$/),
   'SCR-06 opens on RAW (the finding\'s own variant: no question, no default) with the review NOT_REVIEWED; ids and revisions are in the Details sheet');
+  check('V4pm', has(r, /^Privacy$/) && has(r, /^Privacy mode: not available in this build$/) && has(r, /so screenshots are not blocked\.$/),
+    'the Details sheet of SCR-06 has a Privacy section; this test build has no expo-screen-capture, so it says screenshots are not blocked');
   await closeDetails(r);
   const sliceNav = byId(r, 'slice-nav')[0];
   check('V4x', has(r, /^Not reviewed$/) && has(r, /^Slice 45 \/ 88$/)
@@ -1542,6 +1544,10 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4xa', onScreen(r, 'SCR-06') && byTestId(r, 'viewer-chrome') && tabBar(r).length === 0 && has(r, /^CASE_0061$/) && has(r, /^Raw prediction · review$/)
     && !/RUN_A|run RUN/.test(header) && byTestId(r, 'header-more') && byTestId(r, 'header-more').props.accessibilityLabel === 'Review: status, history, edits and view',
   'SCR-06 opts in to the viewer chrome: a floating bar with the case, "Raw prediction", Info and "more" (no run id), and no tab bar');
+  // Privacy mode (V4 item 6): SCR-06 shows the MRI and the masks, so its bar has the shield of SCR-03 and SCR-04, on by
+  // default. Without the module it is not lit and says it cannot block screenshots yet, instead of claiming protection.
+  check('V4pm', byTestId(r, 'header-action-privacy') && byTestId(r, 'header-action-privacy').props.accessibilityLabel === 'Privacy mode: not available in this build',
+    'SCR-06 has the privacy shield in its bar (with Info and "more"), on by default');
   const reqs = be.requests.map((q) => `${q.method} ${q.path.replace(/\?.*/, '')}`);
   check('V4b', reqs.includes('GET /api/v1/analysis-runs/RUN_A') && reqs.some((q) => q === 'POST /api/v1/analysis-runs/RUN_A/reviews')
     && reqs.some((q) => /GET .*\/slices\/44\/prediction/.test(q)) && reqs.some((q) => /GET .*\/slices\/44\/mri/.test(q))
@@ -1822,9 +1828,15 @@ function reviewBackend({ seedVersion = false } = {}) {
   'saving again sends the reloaded revision and makes version 2 (the server\'s own revision, not a retry of the stale write)');
 
   // --- New finding here: SCR-08 with the context, create, and Back restores the review ---
+  // Privacy mode is switched off first: the choice is the session's, so SCR-06 is still off when Back reopens it.
+  await pressId(r, 'header-action-privacy');
+  await tick(40);
+  check('V4pm', byTestId(r, 'header-action-privacy').props.accessibilityLabel === 'Privacy mode: OFF (not available in this build)',
+    'one press on the shield switches privacy mode off, and it reads OFF');
   await openReview(r);
   await pressExact(r, 'New finding here');
   await tick(150);
+  check('V4pm', onScreen(r, 'SCR-08') && !byTestId(r, 'header-action-privacy'), 'SCR-08 shows no image, so its bar has no privacy shield');
   check('V4k', onScreen(r, 'SCR-08') && textOf(byId(r, 'finding-context')[0]) === 'CASE_0061 · Slice 45 · Raw' && has(r, /^New finding$/)
     && has(r, /^CASE_0061 · Slice 45$/) && !has(r, /run RUN_A|EXP_DEMO/),
   'New finding here opens SCR-08 with the case, slice and prediction of the review (this experiment has no label, so none is written); the bar says where, not the run');
@@ -1851,6 +1863,12 @@ function reviewBackend({ seedVersion = false } = {}) {
   await tick(150);
   check('V4k', onScreen(r, 'SCR-06') && !has(r, /Which prediction do you want to review/) && has(r, /^Slice 45 \/ 88$/) && btn(r, 'Previous slice'),
     'Back from SCR-08 reopens SCR-06 on the same variant and slice (returnParams), without asking again');
+  check('V4pm', byTestId(r, 'header-action-privacy').props.accessibilityLabel === 'Privacy mode: OFF (not available in this build)',
+    'SCR-06 reopens as the session left it: privacy mode is still off');
+  await pressId(r, 'header-action-privacy');
+  await tick(40);
+  check('V4pm', byTestId(r, 'header-action-privacy').props.accessibilityLabel === 'Privacy mode: not available in this build',
+    'and one press turns it on again, as it is by default on every screen');
   await act(async () => { r.unmount(); });
 
   // --- SCR-08: create / list / open evidence / resolve, with a recording nav ---
