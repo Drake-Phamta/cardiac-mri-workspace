@@ -122,6 +122,7 @@ const NavigatorView = (await imp('src/navigation/Navigator.js')).default;
 const CaseExplorerScreen = (await imp('src/screens/v1-cases/CaseExplorerScreen.js')).default;
 const ExperimentComparisonScreen = (await imp('src/screens/v3-study/ExperimentComparisonScreen.js')).default;
 const FindingsScreen = (await imp('src/screens/v4-review/FindingsScreen.js')).default;
+const ReviewCorrectionScreen = (await imp('src/screens/v4-review/ReviewCorrectionScreen.js')).default;
 const { decodeMaskPng } = await imp('src/lib/maskPng.js');
 const { encodePng, ellipseMask } = await imp('test/_png.mjs');
 const { generatedBundleJson, readContractJson } = await imp('test/_helpers.mjs');
@@ -1558,8 +1559,29 @@ function reviewBackend({ seedVersion = false } = {}) {
     'review_create sends status NOT_REVIEWED with the run\'s RAW artifact as the source and the variant');
   check('V4b', byId(r, 'mask-state')[0] && textOf(byId(r, 'mask-state')[0]) === 'Source'
     && r.root.findAll((n) => n.type === 'Image').some((n) => /^data:image\/png;base64,/.test(n.props.source.uri)),
-  'the real mask is decoded (no stand-in, no "decoder pending") and the MRI is drawn from its verified bytes');
-  check('V4b', !has(r, /SYNTHETIC/) && !has(r, /decoder is pending/i), 'nothing is labelled SYNTHETIC or pending in live mode');
+  'the real mask is decoded (not the stand-in) and the MRI is drawn from its verified bytes');
+  check('V4b', !has(r, /Synthetic stand-in/) && !has(r, /fixture mode has no pixels/) && !has(r, /cannot draw masks/) && !byId(r, 'pixels-unavailable')[0],
+    'live mode: the picture is the server\'s own, with no "Synthetic stand-in" chip and no "cannot draw masks" message');
+  {
+    // Fixture mode has no pixels behind any reference: SCR-06 draws a stand-in mask, says so on the picture, and draws no PNG.
+    const fixture = createRuntime({ config: resolveConfig({ mode: 'fixture' }), contractJson, bundleJson });
+    const fnav = ctxNav();
+    let fr;
+    await act(async () => {
+      fr = TestRenderer.create(React.createElement(RuntimeProvider, { runtime: fixture },
+        React.createElement(ReviewCorrectionScreen, { runtime: fixture, nav: fnav, params: { runId: 'RUN_0043', caseId: 'CASE_0043', variant: 'RAW' } })), nodeMock);
+    });
+    await tick(200);
+    await layout(fr);
+    await tick(100);
+    check('V4b', has(fr, /^Synthetic stand-in: fixture mode has no pixels\. Not a prediction, not patient data\.$/)
+      && byId(fr, 'mask-state')[0] && textOf(byId(fr, 'mask-state')[0]) === 'Source'
+      && !fr.root.findAll((n) => n.type === 'Image').some((n) => /^data:image\/png/.test(n.props.source && n.props.source.uri)),
+    'fixture mode: the stand-in mask is labelled "Synthetic stand-in" on the picture, and no PNG is drawn');
+    check('V4pm', ctxAction(fnav, 'privacy') && ctxAction(fnav, 'privacy').label === 'Privacy mode: not available in this build'
+      && ctxHas(fnav, /^Privacy mode: not available in this build$/), 'the fixture picture has the shield and the Privacy section too');
+    await act(async () => { fr.unmount(); });
+  }
 
   // --- one brush stroke at SOURCE resolution ---
   const rectsBefore = marks(r, 'Rect').length;
