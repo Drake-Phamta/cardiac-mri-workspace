@@ -45,7 +45,8 @@ const inIcon = (n) => { for (let p = n; p; p = p.parent) if (isIcon(p)) return t
 const marks = (r, type) => r.root.findAll((n) => n.type === type && !inIcon(n));
 const nodeMock = { createNodeMock: () => ({ measure: (cb) => cb(0, 0, 400, 400, 0, 0) }) };
 async function layout(r) {
-  const views = r.root.findAll((n) => typeof n.type === 'string' && typeof n.props.onLayout === 'function');
+  // SCR-06's bottom panel measures its own rows (a height, not the 400 x 400 of a canvas), so it is not given the canvas size.
+  const views = r.root.findAll((n) => typeof n.type === 'string' && typeof n.props.onLayout === 'function' && n.props.testID !== 'panel-rows');
   await act(async () => { for (const v of views) v.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 400 } } }); });
 }
 // The header's controls (Back, the Live / Fixture indicator, Info) have testIDs "header-..."; a check that presses a
@@ -97,6 +98,13 @@ async function openTools(nav) { await act(async () => { nav.ctx.overflow.onPress
 async function closeSheet(r, id) { await pressId(r, `${id}-close`); }
 // Outlines and their halos: a solid outline has a black halo under it (tokens: overlay.halo).
 const isHalo = (n) => n.props.fill === 'none' && n.props.stroke === '#000000';
+// A value such as "0.048" in tabular digits is about 2.56 em wide (a digit 0.57 em, a full stop 0.28 em). A cell fits it at the
+// largest tested font scale (1.3) when it has no fixed width and a minWidth that large, so it never wraps into "0.04" and "8".
+const valueEm = (text) => [...text].reduce((w, c) => w + (c === '.' ? 0.28 : 0.57), 0);
+const valueCellFits = (n) => {
+  const st = flat(n.props.style);
+  return n.props.numberOfLines === 1 && typeof st.width !== 'number' && st.minWidth >= Math.ceil(valueEm(textOf(n)) * st.fontSize * 1.3);
+};
 const tabBar = (r) => r.root.findAll((n) => n.type === 'TouchableOpacity' && n.props.accessibilityRole === 'tab');
 const selectedTab = (r) => tabBar(r).filter((t) => t.props.accessibilityState.selected).map(textOf).join();
 const gestures = () => logs.filter((l) => l.startsWith('CMW_GESTURE ')).map((l) => JSON.parse(l.slice(12)));
@@ -127,7 +135,9 @@ const { encodePng, ellipseMask } = await imp('test/_png.mjs');
 const { generatedBundleJson, readContractJson } = await imp('test/_helpers.mjs');
 const { judge, parseLog, PER_SLICE_ENDPOINTS } = await imp('scripts/l4-report.mjs');
 const { shortTouchables } = await imp('test/render/touch_measure.mjs');
+const { LABEL_FONT_CAP, BAR_TEXT_MIN_SCALE } = await imp('src/components/tokens.mjs');
 
+const { flat } = await imp('test/render/touch_measure.mjs');
 const contractJson = readContractJson();
 const bundleJson = generatedBundleJson();
 
@@ -281,6 +291,7 @@ const liveRuntime = (fetchImpl) => createRuntime({
 {
   // z 45's slice metrics are not ingested: its cached "unavailable" answer must
   // outlive a Retry and a refresh of other slices (L9, #78 QA N-4).
+  const { experimentName } = await imp('src/screens/v1-cases/cases.mjs');
   const { fetchImpl, requests, mriPng, setFailSlice } = fakeBackend({ metricsMissingAt: [45] });
   const runtime = liveRuntime(fetchImpl);
   const nav = ctxNav();
@@ -298,8 +309,10 @@ const liveRuntime = (fetchImpl) => createRuntime({
   check('L1', ctxHas(nav, /^Slice Dice \(RAW\): 0\.873 · metric m1$/) && textOf(byTestId(r, 'slice-dice')) === '0.873',
     'server metric: the value in the corner, with variant and version in Details');
   // V1 in Direction A: what the floating app bar shows comes from the screen's report.
-  check('A1', nav.ctx.title === 'CASE_0061' && /^UNet2D · /.test(nav.ctx.subtitle) && nav.ctx.onSubtitlePress === null
-    && ctxAction(nav, 'privacy') && typeof nav.ctx.overflow.onPress === 'function',
+  // The app bar names the run's experiment as people do (cases.mjs experimentName); the id is in the Details sheet's Run line.
+  const runExperiment = (ctxLines(nav).find((l) => l.startsWith('Run RUN_A · ')) || '').split(' · ')[2];
+  check('A1', nav.ctx.title === 'CASE_0061' && Boolean(runExperiment) && nav.ctx.subtitle === experimentName(runExperiment)
+    && nav.ctx.onSubtitlePress === null && ctxAction(nav, 'privacy') && typeof nav.ctx.overflow.onPress === 'function',
   `app bar: ${nav.ctx.title} / ${nav.ctx.subtitle}; privacy shield; more (one run: no run picker)`);
   const panel = byTestId(r, 'viewer-panel');
   const inPanel = (fn) => (panel ? panel.findAll(fn).length : 0);
@@ -310,6 +323,48 @@ const liveRuntime = (fetchImpl) => createRuntime({
   check('A2', ['Ground truth', 'Prediction'].every((l) => byTestId(r, `layer-${l}`)) && ['Fill', 'Outline', 'Both'].every((l) => byLabel(r, l).length === 1)
     && has(r, /^MRI$/) && has(r, /^Evaluation$/) && has(r, /^Slice Dice$/) && Boolean(byTestId(r, 'viewer-scrim')),
   'layer chips, the draw-mode toolbar and the corner annotations over the image; the screen draws the top scrim under them');
+  // Responsive (device session r4): a tool's name is one line as wide as its 48 dp button, capped at the label cap, so
+  // "Outline" and "Both" are not cut to "Outlin" and "Bot" at 320 and 480 dp.
+  const toolNames = ['Fill', 'Outline', 'Both'].map((l) => byLabel(r, l)[0].findAll((n) => n.type === 'Text')[0]);
+  check('RP-V1a', toolNames.every((n) => n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP
+    && flat(n.props.style).alignSelf === 'stretch' && flat(n.props.style).textAlign === 'center'),
+  `SCR-03 draw-mode names: one line, as wide as the 48 dp button, capped at font scale ${LABEL_FONT_CAP}`);
+  // The layer chips over the image are as wide as their own text too ("Ground truth", "Prediction"): the stretched one-line label of the
+  // responsive round is for the tool buttons and the tabs, not for a chip, so nothing cuts a longer chip text (the TP chip of SCR-04 read
+  // "TP 546" instead of "TP 546 px" in the device session r5; RP-V1e).
+  {
+    const chipText = (l) => byTestId(r, `layer-${l}`).findAll((n) => n.type === 'Text')[0];
+    const sizedByCell = (n) => { const st = flat(n.props.style); return st.width !== undefined || st.maxWidth !== undefined || st.alignSelf === 'stretch'; };
+    check('RP-V1g', ['Ground truth', 'Prediction'].every((l) => chipText(l).props.children === l && chipText(l).props.maxFontSizeMultiplier === undefined
+      && chipText(l).props.numberOfLines === undefined && !sizedByCell(chipText(l)) && !sizedByCell(byTestId(r, `layer-${l}`))),
+    'SCR-03 layer chips: the whole name, no font-scale cap, no line limit, no fixed or stretched width');
+  }
+  // Responsive (device session r5): at 320 dp and font scale 1.3 the panel's first row (label, variant, "Slice 45 / 88")
+  // is wider than the screen. It wraps, so the slice number drops to a line of its own at the right instead of being
+  // pushed past the edge ("Slice" was all that showed), and the panel measures its rows: the picture, the layer chips
+  // and the draw-mode toolbar are laid out above whatever height it has.
+  {
+    const rowsEl = byTestId(r, 'panel-rows');
+    const wrapRows = rowsEl.findAll((n) => n.type === 'View' && flat(n.props.style).flexWrap === 'wrap');
+    const readoutCell = rowsEl.findAll((n) => n.type === 'View' && flat(n.props.style).marginLeft === 'auto');
+    const readoutBox = flat(byTestId(r, 'slice-readout').props.style);
+    const toolbarEl = r.root.findAll((n) => n.type === 'View' && n.props.accessibilityLabel === 'Draw masks as')[0];
+    const pictureW = () => flat(r.root.findAll((n) => n.type === 'Image')[0].props.style).width;
+    const bottomOf = (el) => flat(el.props.style).bottom;
+    const [w0, toolbar0] = [pictureW(), bottomOf(toolbarEl)];
+    check('RP-V1f', wrapRows.length === 1 && readoutCell.length === 1 && flat(readoutCell[0].props.style).flexShrink === 0
+      && readoutBox.flexShrink === 0 && toolbar0 === 168,
+    'SCR-03 panel: the first row wraps, the slice number is at the right of its line and never shrunk, the toolbar sits on a 168 dp panel');
+    // A 320 dp screen at font scale 1.3: the slice number on a line of its own, so the rows are 168 dp high, not about 136,
+    // and the panel is 168 + 33 = 201 dp (the minimum of 168 dp holds while the rows are 135 dp or less).
+    await act(async () => { rowsEl.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 288, height: 168 } } }); });
+    await tick(30);
+    check('RP-V1f', bottomOf(toolbarEl) === 201 && pictureW() < w0,
+      `a taller panel (201 dp): the draw-mode toolbar sits on it (bottom ${bottomOf(toolbarEl)}) and the picture is fitted again, smaller (${w0.toFixed(0)} -> ${pictureW().toFixed(0)} dp)`);
+    await act(async () => { rowsEl.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 288, height: 135 } } }); });
+    await tick(30);
+    check('RP-V1f', bottomOf(toolbarEl) === 168 && Math.abs(pictureW() - w0) < 0.5, `and back to 168 dp when the row fits one line (${bottomOf(toolbarEl)} dp)`);
+  }
   const viewerShort = shortTouchables(r.root);
   check('T5', viewerShort.length === 0, `SCR-03: every touchable (layer chips, draw modes, variant, transport) reaches 48 dp${viewerShort.length ? ` - not: ${viewerShort.join(', ')}` : ''}`);
   const img = () => r.root.findAll((n) => n.type === 'Image')[0];
@@ -885,6 +940,15 @@ function noRunBackend() {
   check('C2', ['TP', 'FP', 'FN'].every((k) => chip(k) && /^[A-Z]{2} \d+ px$/.test(textOf(chip(k))) && chip(k).props.accessibilityState.checked === true)
     && swatchOf('FP').length === 1 && swatchOf('TP').length === 0 && swatchOf('FN').length === 0,
   `the legend as chips over the image, with counts; only FP's swatch is dashed (${['TP', 'FP', 'FN'].map((k) => textOf(chip(k))).join(', ')})`);
+  // The chip is as wide as its text (device session r5: "TP 546 px" showed as "TP 546"): the label is one string on one line, with
+  // no width, no stretch and no font-scale cap (those are for a label in a fixed cell, such as a tool button), and neither has the chip.
+  {
+    const label = (k) => chip(k).findAll((n) => n.type === 'Text')[0];
+    const sized = (n) => { const st = flat(n.props.style); return st.width !== undefined || st.maxWidth !== undefined || st.minWidth !== undefined || st.alignSelf === 'stretch'; };
+    check('RP-V1e', ['TP', 'FP', 'FN'].every((k) => typeof label(k).props.children === 'string' && /^[A-Z]{2} \d+ px$/.test(label(k).props.children)
+      && label(k).props.maxFontSizeMultiplier === undefined && !sized(label(k)) && !sized(chip(k))),
+    `SCR-04 class chips: the label is one whole string (${['TP', 'FP', 'FN'].map((k) => label(k).props.children).join(', ')}), sized by its text, not by a fixed cell`);
+  }
   await press(r, 'Outline');
   check('O2', paths().length === 0 && outlines().length === 3, 'Outline: the three class edges only, the MRI shows through');
   await press(r, 'Both');
@@ -935,8 +999,9 @@ function noRunBackend() {
   check('E4i', paths().length === 2 && has(r, /FP - over-segmentation .*\(hidden\)/) && chip('FP').props.accessibilityState.checked === false,
     'a class can be isolated: FP hidden by its chip, named as hidden');
   await press(r, '3D error view');
-  check('E4j', pushes.length === 1 && pushes[0][0] === 'SCR-05' && pushes[0][1].sliceIndex === 52 && pushes[0][1].view === 'error',
-    `entry to the 3D error view with the slice: ${JSON.stringify(pushes[0] || null)}`);
+  check('E4j', pushes.length === 1 && pushes[0][0] === 'SCR-05' && pushes[0][1].sliceIndex === 52
+    && Object.keys(pushes[0][1]).sort().join() === 'caseId,runId,sliceIndex,variant',
+    `entry to the 3D error view with the slice and nothing SCR-05 would ignore (no view parameter): ${JSON.stringify(pushes[0] || null)}`);
 
   // #77 QA B-3, applied to SCR-04: a slice that fails shows nothing of the slice displayed before.
   const refLine = () => ctxLines(nav).find((x) => x.startsWith('reference ')) || '';
@@ -2048,6 +2113,50 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('H8', tabBar(r).map(textOf).join() === 'Study,Cases,Experiments,Findings'
     && tabBar(r).every((tab) => tab.findAll((n) => isIcon(n)).length === 1) && selectedTab(r) === 'Study',
   `tab bar: four tabs, each an icon and its name; selected: ${selectedTab(r)}`);
+  // Responsive (device session r4): a tab's name is one line as wide as its tab, and stops growing at the label cap, so
+  // "Study" is not cut to "Stud" at 480 dp and "Experiments" fits a quarter of 320 dp at font scale 1.3.
+  const tabNames = tabBar(r).map((tab) => tab.findAll((n) => n.type === 'Text')[0]);
+  check('RP-SH1', tabNames.length === 4 && tabNames.every((n) => n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP
+    && flat(n.props.style).alignSelf === 'stretch' && flat(n.props.style).textAlign === 'center'),
+  `tab names: one line, as wide as the tab, capped at font scale ${LABEL_FONT_CAP}`);
+  // Responsive (device session r5): the floating bar of a viewer has Back and up to three icon buttons round the title, so
+  // the room for the title does not grow with the text: its title and subtitle stop growing at the label cap ("CASE_0029"
+  // showed as "CASE_00..." at 320 dp and font scale 1.3). A bar with a plain screen title keeps following the system size.
+  {
+    const { default: AppHeader } = await imp('src/components/AppHeader.js');
+    const bar = async (floating) => {
+      let h;
+      await act(async () => {
+        h = TestRenderer.create(React.createElement(AppHeader, { title: 'CASE_0029', subtitle: 'DINOv2 100 %', onBack: () => {}, onInfo: () => {}, floating }));
+      });
+      return h;
+    };
+    const lineOf = (h, text) => h.root.findAll((n) => n.type === 'Text' && textOf(n) === text)[0];
+    const [viewer, plain] = [await bar(true), await bar(false)];
+    check('RP-SH2', ['CASE_0029', 'DINOv2 100 %'].every((t) => lineOf(viewer, t).props.numberOfLines === 1 && lineOf(viewer, t).props.maxFontSizeMultiplier === LABEL_FONT_CAP)
+      && ['CASE_0029', 'DINOv2 100 %'].every((t) => lineOf(plain, t).props.maxFontSizeMultiplier === undefined),
+    `the viewer's floating bar: title and subtitle on one line, capped at font scale ${LABEL_FONT_CAP}; a plain bar is not capped`);
+    // Responsive (device session r6): at 320 dp the room beside Back, Live, the shield and Info is 96 dp, and "Error Inspector" read "Error Insp...":
+    // a floating bar's two lines shrink to fit (down to BAR_TEXT_MIN_SCALE) before they are cut; a plain bar has room and keeps its size.
+    check('RP-SH3', lineOf(viewer, 'CASE_0029').props.adjustsFontSizeToFit === true && lineOf(viewer, 'CASE_0029').props.minimumFontScale === BAR_TEXT_MIN_SCALE.title
+      && lineOf(viewer, 'DINOv2 100 %').props.adjustsFontSizeToFit === true && lineOf(viewer, 'DINOv2 100 %').props.minimumFontScale === BAR_TEXT_MIN_SCALE.subtitle
+      && ['CASE_0029', 'DINOv2 100 %'].every((t) => !lineOf(plain, t).props.adjustsFontSizeToFit && lineOf(plain, t).props.minimumFontScale === undefined),
+    `the viewer's floating bar shrinks its title (to ${BAR_TEXT_MIN_SCALE.title}) and subtitle (to ${BAR_TEXT_MIN_SCALE.subtitle}) to fit instead of ending in "..."; a plain bar does not`);
+    await act(async () => { viewer.unmount(); plain.unmount(); });
+  }
+  // Responsive (device session r5): the id of a meter row ("CASE_0029" in the lowest-Dice list) is 97 dp wide at font scale 1.3,
+  // so its box has a minWidth (the bar gives way), not a width of 88 dp that cut it to "CASE_00...".
+  {
+    const { default: ListRow } = await imp('src/components/ListRow.js');
+    let lr;
+    await act(async () => { lr = TestRenderer.create(React.createElement(ListRow, { variant: 'meter', title: 'CASE_0029', bar: 0.1, value: '0.048', onPress: () => {} })); });
+    const idText = lr.root.findAll((n) => n.type === 'Text' && textOf(n) === 'CASE_0029')[0];
+    const idBox = idText.parent;
+    const st = flat(idBox.props.style);
+    check('RP-LR1', st.width === undefined && st.minWidth === 88 && st.flexShrink === 0 && idText.props.numberOfLines === 1,
+      `a meter row's id box: minWidth ${st.minWidth}, no fixed width, never shrunk (flexShrink ${st.flexShrink}), one line`);
+    await act(async () => { lr.unmount(); });
+  }
   const infoButton = () => byTestId(r, 'header-info');
   await act(async () => { infoButton().props.onPress(); });
   check('H2', has(r, /^Details$/) && has(r, /^This screen$/) && has(r, /^Screen SCR-01 \(V3\)$/) && has(r, /^Mode FIXTURE · study STUDY_DEMO$/) && has(r, /^Contract 1\.1\.0$/),
@@ -2120,9 +2229,9 @@ function reviewBackend({ seedVersion = false } = {}) {
   await tick(300);
   await layout(r);
   await tick(250);
-  check('H6', onScreen(r, 'SCR-03') && headerTexts(r).join(' | ') === 'CASE_0061 | UNet2D · EXPERIMENT_ID_0043'
+  check('H6', onScreen(r, 'SCR-03') && headerTexts(r).join(' | ') === 'CASE_0061 | EXPERIMENT_ID_0043'
     && Boolean(byTestId(r, 'header-back')) && Boolean(byTestId(r, 'header-action-privacy')) && Boolean(byTestId(r, 'header-more')),
-  `SCR-03 in the viewer chrome: the case and its model and experiment, Back, the privacy shield, Info and more: ${headerTexts(r).join(' | ')}`);
+  `SCR-03 in the viewer chrome: the case and its experiment (an id outside the matrix is its own name), Back, the privacy shield, Info and more: ${headerTexts(r).join(' | ')}`);
   check('H8', tabBar(r).length === 0 && Boolean(byTestId(r, 'viewer-chrome')), 'the case viewer hides the tab bar (viewer chrome)');
   const cachedBefore = live.imageStore.stats().cached;
   const mark = backend.requests.length;
@@ -2225,6 +2334,28 @@ function reviewBackend({ seedVersion = false } = {}) {
     && has(r, /^CASE$|^Case$/) && r.root.findAll((n) => n.type === 'TextInput')[0].props.placeholder === 'Search case ID'
     && !has(r, /cases? on this page/) && ctxHas(nav, /^7 cases on this page · 6 evaluation · 1 inference & review$/),
   'SCR-02 in Direction A: search, filter tabs with counts, the column heading; the page summary is in Details');
+  // Responsive (device session r4): the filter tabs scroll sideways, with their own side margin, instead of running off
+  // a 320 dp screen or off 384 dp at font scale 1.3.
+  const filterTabs = byTestId(r, 'filter-tabs');
+  check('RP-V1c', Boolean(filterTabs) && filterTabs.type === 'ScrollView' && filterTabs.props.horizontal === true
+    && filterTabs.props.showsHorizontalScrollIndicator === false && flat(filterTabs.props.contentContainerStyle).paddingHorizontal === 16
+    && filterTabs.findAll((n) => n.type === 'TouchableOpacity').map(textOf).join() === 'All7,Evaluation6,Inference & review1',
+  'SCR-02 filter tabs: all three in one horizontal ScrollView with a 16 dp margin at each end');
+  // Responsive (device session r6): at 320 dp the three tabs were 19 dp wider than the screen, so at rest the third ended at the edge; below 360 dp
+  // the gap between the tabs is 16 dp, from 360 dp it is 24 dp, and until the row has a width it is the wide one.
+  {
+    const rowOf = () => byTestId(r, 'filter-tabs');
+    const gapAt = async (width) => {
+      const bar = rowOf().parent;
+      await act(async () => { bar.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width, height: 44 } } }); });
+      return flat(rowOf().props.contentContainerStyle).gap;
+    };
+    const before = flat(rowOf().props.contentContainerStyle).gap;
+    const [narrow, wide] = [await gapAt(320), await gapAt(384)];
+    check('RP-V1h', typeof rowOf().parent.props.onLayout === 'function' && [before, narrow, wide].join() === `${before},16,24` && (before === 24 || before === 16)
+      && flat(rowOf().props.contentContainerStyle).paddingHorizontal === 16,
+    `SCR-02 filter tabs: a 16 dp gap on a 320 dp screen, 24 dp on a 384 dp one (${narrow}, ${wide}), the 16 dp margin at the ends kept`);
+  }
   // Nothing chosen: the default. EXP-D-PP is the only DINOv2 this list names, but the server answers it with no Dice
   // of its own, so the screen moves on to the first experiment that has values, EXP_DEMO.
   await tick(300);
@@ -2232,20 +2363,29 @@ function reviewBackend({ seedVersion = false } = {}) {
     && requests.some((u) => u === '/api/v1/experiments/EXP-D-PP/cases') && requests.some((u) => u === '/api/v1/experiments/EXP_DEMO/cases')
     && ctxHas(nav, /^Chosen for you: DINOv2 at the largest data fraction the server lists, raw before post-processed\./),
   'nothing chosen: opens on the default (DINOv2 first; an answer with no Dice is skipped), server order; Details says it was chosen for you');
+  // Responsive: a Dice value is one line in a cell wide enough for five tabular characters at font scale 1.3.
+  const diceCells = r.root.findAll((n) => n.type === 'Text' && /^\d\.\d{3}$/.test(textOf(n)));
+  check('RP-V1b', diceCells.length >= 3 && diceCells.every(valueCellFits),
+    `SCR-02: ${diceCells.length} Dice values, each on one line in a cell of at least ${Math.ceil(valueEm('0.000') * 15 * 1.3)} dp, no fixed width`);
   const listShort = shortTouchables(r.root);
   check('T5', listShort.length === 0, `SCR-02: every touchable (search, filter tabs, experiment, order, rows) reaches 48 dp${listShort.length ? ` - not: ${listShort.join(', ')}` : ''}`);
   const pick = async (id) => {
     await pressId(r, 'dice-of');
-    const label = (n) => String(n.props.accessibilityLabel || '');
-    const row = r.root.findAll((n) => n.type === 'TouchableOpacity' && (id === null ? label(n) === 'Show no Dice' : label(n).endsWith(`experiment ${id}`)))[0];
+    const row = r.root.findAll((n) => n.type === 'TouchableOpacity' && n.props.testID === `dice-pick-${id === null ? 'none' : id}`)[0];
     if (!row) throw new Error(`no picker row for ${id}`);
     await act(async () => { row.props.onPress(); });
     await tick(200);
   };
-  // The picker names each experiment as people do; the id is the second line, only where the name replaced it.
+  // The picker names each experiment as people do and writes no id of its own: not as a second line, not in what a
+  // screen reader says. An id outside the matrix is the name there is, so it stays as the name.
   await pressId(r, 'dice-of');
-  check('W1', has(r, /^DINOv2 100 % · Processed$/) && has(r, /^EXP-D-PP$/) && has(r, /^EXP_DEMO · Raw$/) && !has(r, /^EXP_DEMO$/)
-    && has(r, /^None \(no Dice\)$/), 'the picker: "DINOv2 100 % · Processed" with EXP-D-PP under it; an id outside the matrix once; None');
+  const pickRows = r.root.findAll((n) => n.type === 'TouchableOpacity' && String(n.props.testID || '').startsWith('dice-pick-'));
+  check('W1', has(r, /^DINOv2 100 % · Processed$/) && has(r, /^EXP_DEMO · Raw$/) && !has(r, /^EXP_DEMO$/)
+    && has(r, /^None \(no Dice\)$/), 'the picker: "DINOv2 100 % · Processed"; an id outside the matrix once, as the name; None');
+  check('RP-V1d', pickRows.length === 3 && !texts(r).some((x) => /^EXP-[A-Z]-/.test(x))
+    && pickRows.every((n) => !/EXP-/.test(n.props.accessibilityLabel) && !/, experiment /.test(n.props.accessibilityLabel))
+    && pickRows.every((n) => n.findAll((x) => x.type === 'Text').length === 1),
+  'SCR-02 picker: one line per experiment (its name), no experiment id on screen or in the screen-reader label');
   await closeSheet(r, 'experiment-sheet');
   await pick('EXP_DEMO');
   check('W2', values().includes('0.900') && values().includes('0.400') && has(r, /^No GT$/) && has(r, /^Run failed$/) && has(r, /^Not in this experiment$/)
