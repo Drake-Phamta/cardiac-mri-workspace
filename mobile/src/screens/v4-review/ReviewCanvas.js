@@ -17,10 +17,11 @@ import { statusWord } from './format.mjs';
 import Notice from './Notice';
 import { MASK_STATE, PIXELS, TOOL } from './reviewScreen.mjs';
 
-// The bottom panel's height without the gesture inset (the app's SafeAreaView keeps that free): 16 + the slice row
-// 48 + 8 + the size row 48 + 16 + the hairline. The picture is fitted between the bar above and this panel.
+// The bottom panel's height without the gesture inset (the app's SafeAreaView keeps that free) when its rows do not
+// wrap: 16 + the slice row 48 + 8 + the size row 48 + 16 + the hairline. The picture is fitted between the bar above and
+// the panel. A narrow screen or a large font wraps the panel's rows and makes it taller; the panel then reports its
+// measured height (ReviewPanel onHeight) and the screen hands it down as `bottomInset`.
 export const PANEL_HEIGHT = 137;
-export const INSETS = Object.freeze({ top: size.appBar, bottom: PANEL_HEIGHT });
 // The corner annotations sit under the floating bar, as in the mockup.
 const CORNER_TOP = size.appBar + space.s;
 
@@ -88,8 +89,9 @@ function Legend() {
 export const NOTICE_MS = 4000;
 
 // onStatus: opens the review sheet, where the status is changed.
-export default function ReviewCanvas({ ctl, st, onStatus }) {
+export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HEIGHT }) {
   const ref = useRef(null);
+  const canvas = useRef(null);
   // A message with no words is not shown: never an empty box over the picture.
   const notice = st.notice && st.notice.text ? st.notice : null;
   useEffect(() => {
@@ -110,12 +112,19 @@ export default function ReviewCanvas({ ctl, st, onStatus }) {
     onPanResponderTerminate: () => ctl.touch.terminate(),
   }), [ctl]);
 
+  // Fit the picture between the bar and the panel. It runs when the canvas is laid out and again when the panel's
+  // height changes (a wrapped row): a view the person zoomed or panned stays as it is, only its fit is new.
+  const fitViewport = useCallback(() => {
+    if (canvas.current) ctl.setViewport(canvas.current.width, canvas.current.height, { top: size.appBar, bottom: bottomInset });
+  }, [ctl, bottomInset]);
+  useEffect(() => { fitViewport(); }, [fitViewport]);
   const onLayout = useCallback((e) => {
     const { width, height } = e.nativeEvent.layout;
-    ctl.setViewport(width, height, INSETS);
+    canvas.current = { width, height };
+    fitViewport();
     // Touches arrive in page coordinates whichever child they land on, so keep the canvas origin.
     if (ref.current) ref.current.measure((x, y, w, h, px, py) => { origin.current = { x: px, y: py }; });
-  }, [ctl]);
+  }, [fitViewport]);
 
   const t = st.transform;
   const layers = st.layers;
@@ -213,7 +222,7 @@ export default function ReviewCanvas({ ctl, st, onStatus }) {
 
       {/* Bottom left, over the picture: what the last action did (tap to dismiss it), then the colour key. A message
           appearing never changes the size of the canvas, so it never changes the zoom. */}
-      <View style={s.bottom} pointerEvents="box-none">
+      <View style={[s.bottom, { bottom: bottomInset + space.l }]} pointerEvents="box-none">
         {notice ? (
           <TouchableOpacity style={s.notice} onPress={() => ctl.dismissNotice()} accessibilityRole="button"
             accessibilityLiveRegion="polite" accessibilityHint="Dismisses this message" testID="canvas-notice">
@@ -247,7 +256,7 @@ const s = StyleSheet.create({
   messageT: { ...type.body, color: color.t1, textAlign: 'center' },
   // clear of the tool column (56 dp wide, 16 dp from the right edge) and sitting on the bottom panel
   bottom: {
-    position: 'absolute', left: space.l, right: space.l + size.toolbar + space.s, bottom: PANEL_HEIGHT + space.l, gap: space.s,
+    position: 'absolute', left: space.l, right: space.l + size.toolbar + space.s, gap: space.s,
     alignItems: 'flex-start',
   },
   notice: {

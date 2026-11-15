@@ -201,8 +201,8 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
   đọc run, tạo review cho đúng run, mask nguồn và biến thể đó (đã có thì lấy lại chính nó), đọc các phiên bản đã lưu rồi
   đọc lát. Trong lúc đó header ghi "Opening the review".
 - **Thành phần** (khung viewer như SCR-03: ảnh tràn màn hình, header nổi, không có thanh tab):
-  - Header: Back, mã ca, dòng phụ "Raw prediction · review" (hoặc "Processed prediction · review"), chỉ báo "Fixture" khi ở
-    FIXTURE, khiên Privacy mode, nút Info và "more". Header không ghi mã run.
+  - Header: Back, mã ca, dòng phụ "Raw prediction" (hoặc "Processed prediction"; không thêm chữ "review" vì "Raw prediction ·
+    review" bị cắt ở 320 dp), chỉ báo "Fixture" khi ở FIXTURE, khiên Privacy mode, nút Info và "more". Header không ghi mã run.
   - Góc trái trên: thẻ trạng thái của review ("Not reviewed", "Accepted", "Flagged", "Corrected") kèm mũi tên; chạm mở sheet
     "Review". Góc phải trên: "Edits" và tình trạng của lát đang xem: "Source" (lát còn bằng mask nguồn), "Unsaved edits",
     "Saved", hoặc "Source only" khi đang giữ nút Source.
@@ -213,10 +213,14 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
   - Dòng thông báo ngắn, trên chú giải: kết quả của thao tác vừa làm ("Saved · version 1", "Review marked Accepted.", "Back to
     the original prediction.", "Unsaved changes discarded.") hoặc lý do một nút đang tắt. Chạm vào để tắt nó. Thông báo
     thành công tự mất sau 4 giây; thông báo từ chối ở lại tới khi chạm.
-  - Cột công cụ bên phải: "Add", "Erase", "Pan", "Source" (nhấn giữ), rồi "Undo" và "Redo".
+  - Cột công cụ bên phải: "Add", "Erase", "Pan", "Source" (nhấn giữ), rồi "Undo" và "Redo". Tên công cụ nằm trên một dòng, rộng
+    bằng nút 48 dp và chỉ phóng tới 1,15 lần, nên "Pan" không bị cắt thành "Pa" ở 320 dp.
   - Panel dưới: hàng đầu có nút lát trước, "Slice 45 / 88" (đếm từ 1), nút lát sau, "Reset" và "Save" ("Saving…" khi đang
     lưu). Hàng hai có "Brush size" và "1 px", "3 px", "5 px", "7 px", "11 px" (mặc định 5 px; số này là bề ngang một nhát
-    bút, tính bằng pixel nguồn).
+    bút, tính bằng pixel nguồn). Mỗi hàng tự xuống dòng khi không đủ chỗ (màn hình 320 dp, hoặc cỡ chữ lớn): "Reset" và
+    "Save" xuống một dòng riêng ở bên phải, "1 px" … "11 px" xuống dưới chữ "Brush size", nên không nút nào bị đẩy ra khỏi mép
+    (trước đây "Save" chỉ còn thấy "Sa" ở 320 dp). Panel cao bằng các hàng của nó (137 dp khi không hàng nào xuống dòng) và
+    tự báo chiều cao đo được; ảnh và cột công cụ được đặt phía trên chiều cao đó.
   - Sheet "Review" (chạm thẻ trạng thái hoặc nút "more"): hàng "Status"; nút "Accept", "Flag", "Not reviewed" và một dòng chữ
     nói vì sao nút đang tắt; hộp lý do của Flag; mục "History"; mục "Edits and view" với "Cancel edits", thu nhỏ, "Fit",
     phóng to; nút "New finding here".

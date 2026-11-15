@@ -8,7 +8,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { IconButton } from '../../components/Controls';
 import { FloatingToolbar, ToolButton } from '../../components/Floating';
 import { IconEye } from '../../components/icons';
-import { color, size, type } from '../../components/theme';
+import { color, LABEL_FONT_CAP, size, type } from '../../components/theme';
 import { MODE, TOOL } from './reviewScreen.mjs';
 import { IconBrush, IconEraser, IconMove, IconRedo, IconUndo } from './toolIcons';
 import Why from './Why';
@@ -31,7 +31,7 @@ function HoldSource({ ctl, on, disabled }) {
       testID="hold-source"
     >
       <IconEye size={size.iconSmall} color={tint} />
-      <Text style={[s.toolT, { color: tint }]}>Source</Text>
+      <Text style={[s.toolT, { color: tint }]} numberOfLines={1} maxFontSizeMultiplier={LABEL_FONT_CAP}>Source</Text>
     </TouchableOpacity>
   );
 }
@@ -81,7 +81,8 @@ const s = StyleSheet.create({
   // the Source tool: the same 52 dp tool as the shared ToolButton
   tool: { height: size.tool, borderRadius: 7, alignItems: 'center', justifyContent: 'center', gap: 2 },
   toolOn: { backgroundColor: color.accentSoft },
-  toolT: { ...type.micro, letterSpacing: 0 },
+  // As wide as the 48 dp button, one line, capped: the same rules as the shared ToolButton (Floating.js).
+  toolT: { ...type.micro, letterSpacing: 0, alignSelf: 'stretch', textAlign: 'center' },
   off: { opacity: 0.4 },
   line: { height: 1, marginHorizontal: 6, backgroundColor: color.hair },
 });

@@ -45,7 +45,8 @@ const inIcon = (n) => { for (let p = n; p; p = p.parent) if (isIcon(p)) return t
 const marks = (r, type) => r.root.findAll((n) => n.type === type && !inIcon(n));
 const nodeMock = { createNodeMock: () => ({ measure: (cb) => cb(0, 0, 400, 400, 0, 0) }) };
 async function layout(r) {
-  const views = r.root.findAll((n) => typeof n.type === 'string' && typeof n.props.onLayout === 'function');
+  // SCR-06's bottom panel measures its own rows (a height, not the 400 x 400 of a canvas), so it is not given the canvas size.
+  const views = r.root.findAll((n) => typeof n.type === 'string' && typeof n.props.onLayout === 'function' && n.props.testID !== 'panel-rows');
   await act(async () => { for (const v of views) v.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 400 } } }); });
 }
 // The header's controls (Back, the Live / Fixture indicator, Info) have testIDs "header-..."; a check that presses a
@@ -128,6 +129,7 @@ const { encodePng, ellipseMask } = await imp('test/_png.mjs');
 const { generatedBundleJson, readContractJson } = await imp('test/_helpers.mjs');
 const { judge, parseLog, PER_SLICE_ENDPOINTS } = await imp('scripts/l4-report.mjs');
 const { shortTouchables } = await imp('test/render/touch_measure.mjs');
+const { LABEL_FONT_CAP } = await imp('src/components/tokens.mjs');
 
 const contractJson = readContractJson();
 const bundleJson = generatedBundleJson();
@@ -1541,10 +1543,38 @@ function reviewBackend({ seedVersion = false } = {}) {
     && !texts(r).some((t) => /\brev\b|REVIEW_1|NOT_REVIEWED/.test(t)) && !sliceNav.findAll((x) => x.type === 'Text').some((x) => /Not reviewed/.test(textOf(x)))
     && JSON.stringify(sliceNav.props.style).includes('"flexShrink":0'),
   'B4: with the review NOT_REVIEWED the slice buttons sit in a row of their own that cannot shrink, the status is a tag over the picture, and no revision number is on the page');
+  // Responsive (device session r4): the panel's rows wrap, so Reset and Save drop under the slice buttons (and the brush
+  // size under its label) on a 320 dp screen or at a large font instead of running off the edge ("Sa"); the panel
+  // measures its own height and the picture and the tool column are laid out above that height.
+  {
+    const panelEl = byId(r, 'viewer-panel')[0];
+    const rowsEl = byId(r, 'panel-rows')[0];
+    const wrapRows = rowsEl.findAll((n) => n.type === 'View' && flatStyle(n.props.style).flexWrap === 'wrap');
+    const actions = flatStyle(byId(r, 'panel-actions')[0].props.style);
+    const toolsEl = r.root.findAll((n) => n.props && n.props.accessibilityLabel === 'Drawing tools')[0];
+    const pictureW = () => flatStyle(r.root.findAll((n) => n.type === 'Image')[0].props.style).width;
+    const [w0, bottom0] = [pictureW(), flatStyle(toolsEl.props.style).bottom];
+    check('RP-V4a', wrapRows.length === 2 && actions.marginLeft === 'auto' && actions.flexShrink === 0
+      && flatStyle(sliceNav.props.style).flexShrink === 0 && typeof flatStyle(panelEl.props.style).height !== 'number' && bottom0 === 137 + 16,
+    'SCR-06 panel: two rows that wrap, Reset and Save at the right of their line and never shrunk, the panel as high as its rows (137 dp unwrapped)');
+    // A 320 dp screen: Reset and Save on a line of their own and the brush size under its label: 48 + 8 + 48, 8, 16 + 8 + 48.
+    await act(async () => { rowsEl.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 288, height: 184 } } }); });
+    await tick(30);
+    check('RP-V4a', flatStyle(toolsEl.props.style).bottom === 184 + 33 + 16 && pictureW() < w0,
+      `a taller panel (217 dp): the tool column sits above it (bottom ${flatStyle(toolsEl.props.style).bottom}) and the picture is fitted again, smaller (${w0.toFixed(0)} -> ${pictureW().toFixed(0)} dp)`);
+    await act(async () => { rowsEl.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 352, height: 104 } } }); });
+    await tick(30);
+    check('RP-V4a', flatStyle(toolsEl.props.style).bottom === bottom0 && Math.abs(pictureW() - w0) < 0.5, 'and back to 137 dp when the rows fit one line each');
+    // The tool names: one line, as wide as the 48 dp button, capped (Add, Erase and Pan are the shared ToolButton).
+    const toolNames = ['Add', 'Erase', 'Pan', 'Source'].map((l) => toolsEl.findAll((n) => n.type === 'Text' && textOf(n) === l)[0]);
+    check('RP-V4b', toolNames.every((n) => n && n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP
+      && flatStyle(n.props.style).alignSelf === 'stretch' && flatStyle(n.props.style).textAlign === 'center'),
+    'SCR-06 tool names (Add, Erase, Pan, Source): one line, as wide as the 48 dp button, capped at font scale 1.15: "Pan" was cut to "Pa" at 320 dp');
+  }
   const header = texts(r).join(' | ');
-  check('V4xa', onScreen(r, 'SCR-06') && byTestId(r, 'viewer-chrome') && tabBar(r).length === 0 && has(r, /^CASE_0061$/) && has(r, /^Raw prediction · review$/)
+  check('V4xa', onScreen(r, 'SCR-06') && byTestId(r, 'viewer-chrome') && tabBar(r).length === 0 && has(r, /^CASE_0061$/) && has(r, /^Raw prediction$/)
     && !/RUN_A|run RUN/.test(header) && byTestId(r, 'header-more') && byTestId(r, 'header-more').props.accessibilityLabel === 'Review: status, history, edits and view',
-  'SCR-06 opts in to the viewer chrome: a floating bar with the case, "Raw prediction", Info and "more" (no run id), and no tab bar');
+  'SCR-06 opts in to the viewer chrome: a floating bar with the case, "Raw prediction" (short enough for 320 dp), Info and "more" (no run id), and no tab bar');
   // Privacy mode (V4 item 6): SCR-06 shows the MRI and the masks, so its bar has the shield of SCR-03 and SCR-04, on by
   // default. Without the module it is not lit and says it cannot block screenshots yet, instead of claiming protection.
   check('V4pm', byTestId(r, 'header-action-privacy') && byTestId(r, 'header-action-privacy').props.accessibilityLabel === 'Privacy mode: not available in this build',

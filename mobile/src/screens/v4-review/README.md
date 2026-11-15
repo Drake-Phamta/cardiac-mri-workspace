@@ -9,7 +9,7 @@ SCR-08 là danh sách dòng dày (mới nhất trước): tab trạng thái, chi
 
 **File nào làm gì** (`.js` vẽ, `.mjs` quyết định và được `node --test` kiểm):
 - `ReviewCorrectionScreen.js` ghép màn hình, giữ leave guard, báo header; `ReviewCanvas.js` ảnh + chạm + chú thích; `ReviewTools.js` cột công cụ
-  (nút Source không mờ khi giữ: `activeOpacity` 1, lỗi B6); `ReviewPanel.js` bảng dưới (hàng slice cố định, lỗi B4); `ReviewPanels.js` sheet Review; `toolIcons.js` icon còn thiếu.
+  (nút Source không mờ khi giữ: `activeOpacity` 1, lỗi B6); `ReviewPanel.js` bảng dưới (hàng slice cố định, lỗi B4; mỗi hàng xuống dòng khi hẹp hoặc chữ lớn, và bảng báo chiều cao đo được cho ảnh và cột công cụ); `ReviewPanels.js` sheet Review; `toolIcons.js` icon còn thiếu.
 - `reviewScreen.mjs` bộ điều khiển SCR-06 (khung nhìn nằm giữa thanh trên và bảng dưới; Save giữ zoom và xoá lịch sử undo, lỗi B7); `reviewDetails.mjs` các mục của Details.
 - `review.mjs` gọi API review; `brush.mjs` sửa pixel, undo/redo; `outline.mjs` viền mask; `history.mjs` dòng lịch sử; `notes.mjs` kiểm ghi chú (riêng tư).
 - `FindingsScreen.js` + `findings.mjs` (model, lọc, báo cáo PDF, `whereLine` / `detailLines`); `pdfExport.js` nạp `expo-print` trong try (APK cũ: nút tắt, nói rõ).

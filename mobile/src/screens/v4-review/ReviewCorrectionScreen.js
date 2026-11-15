@@ -78,6 +78,8 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   const client = runtime.client;
   const [, tick] = useReducer((n) => n + 1, 0);
   const [reviewOpen, setReviewOpen] = useState(false);
+  // The bottom panel's measured height: its rows wrap on a narrow screen or at a large font, so it is not always 137 dp.
+  const [panelH, setPanelH] = useState(PANEL_HEIGHT);
   // Privacy mode (on by default, remembered for the session): screenshots and casting of this screen show black.
   const privacy = usePrivacyMode('SCR-06');
   // Every Cancel / OK question of this screen is one sheet, drawn once at the bottom of the screen.
@@ -130,7 +132,8 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   let subtitle = 'Opening the review';
   if (st.phase === PHASE.CHOOSE_VARIANT) subtitle = 'Choose a prediction';
   else if (st.phase === PHASE.BLOCKED) subtitle = 'Review not available';
-  else if (ready) subtitle = `${VARIANT_WORD[variant] || variant} prediction · review`;
+  // No " · review": "Raw prediction · review" did not fit beside the shield, Info and "more" on a 320 dp screen.
+  else if (ready) subtitle = `${VARIANT_WORD[variant] || variant} prediction`;
   useEffect(() => {
     if (typeof nav.setContext !== 'function') return;
     nav.setContext({ title: caseId || 'Review / Correction', subtitle, actions, overflow, details });
@@ -212,12 +215,12 @@ export default function ReviewCorrectionScreen({ runtime, nav, params }) {
   return (
     <View style={s.root}>
       {readers}
-      <ReviewCanvas ctl={ctl} st={st} onStatus={openReview} />
+      <ReviewCanvas ctl={ctl} st={st} onStatus={openReview} bottomInset={panelH} />
       {r.view.state !== STATE.SUCCESS && (
         <View style={s.banner}><StatePanel view={r.view} what="the review" onAction={onAction} compact /></View>
       )}
-      <ToolColumn ctl={ctl} st={st} style={s.tools} />
-      <ReviewPanel ctl={ctl} st={st} onSave={askSave} ask={ask} />
+      <ToolColumn ctl={ctl} st={st} style={[s.tools, { bottom: panelH + space.l }]} />
+      <ReviewPanel ctl={ctl} st={st} onSave={askSave} ask={ask} onHeight={setPanelH} />
 
       <Sheet visible={reviewOpen} onClose={() => setReviewOpen(false)} title="Review" testID="review-sheet">
         <ReviewSheetBody ctl={ctl} st={st} guarded={guarded} onNewFinding={newFinding} ask={ask} />
@@ -242,5 +245,5 @@ const s = StyleSheet.create({
     position: 'absolute', left: space.l, right: space.l, top: size.appBar + 2 * 48, padding: space.m, borderRadius: radius.m,
     backgroundColor: color.glassPanel,
   },
-  tools: { position: 'absolute', right: space.l, bottom: PANEL_HEIGHT + space.l },
+  tools: { position: 'absolute', right: space.l },
 });
