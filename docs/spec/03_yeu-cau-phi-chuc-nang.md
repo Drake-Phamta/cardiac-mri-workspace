@@ -20,7 +20,7 @@ trên máy tính của nhóm (Windows), điện thoại nối qua cáp USB. Các
 | NFR-USAB-001 | Mọi thao tác chính làm được bằng cảm ứng trên thiết bị mục tiêu, màn hình dọc | Render harness (tự động) và một phiên dùng thử ghi lại trên điện thoại | Phạm Tuấn Anh | MUST | Một phần: chưa ghi phiên dùng thử trên APK gộp |
 | NFR-USAB-002 | Cử chỉ vẽ không bao giờ gây điều hướng; thao tác làm mất dữ liệu (rời màn hình khi chưa lưu, Reset, Cancel) phải hỏi xác nhận | Test bộ điều khiển cử chỉ, render smoke | Phạm Tuấn Anh | MUST | Đã có |
 | NFR-USAB-003 | Tính năng cần GT nói rõ khi không dùng được; chú giải và chỉ số không dựa vào màu đơn thuần (có hình, chữ) | Test và render smoke | Phạm Tuấn Anh | MUST | Đã có |
-| NFR-USAB-004 | Vùng chạm ≥ 48 dp (`MIN_TOUCH`); phần nhìn thấy thấp hơn được nới vùng chạm (`hitSlopFor`), nhãn ngắn có bề ngang tối thiểu; không có điểm chạm nhỏ cho thao tác sửa | `test/render/touch_targets.mjs` đo từ style các thành phần dùng chung và khung app; render smoke (T5) đo SCR-02, SCR-03, SCR-04 | Phạm Tuấn Anh | MUST | Một phần: SCR-01, SCR-05 – SCR-08 chưa được đo trên `main`; chưa đo trên điện thoại |
+| NFR-USAB-004 | Vùng chạm ≥ 48 dp (`MIN_TOUCH`); phần nhìn thấy thấp hơn được nới vùng chạm (`hitSlopFor`), nhãn ngắn có bề ngang tối thiểu; không có điểm chạm nhỏ cho thao tác sửa | `test/render/touch_targets.mjs` đo từ style các thành phần dùng chung và khung app; render smoke đo SCR-02, SCR-03, SCR-04 (T5) và SCR-06, SCR-08 (V4P11) | Phạm Tuấn Anh | MUST | Một phần: SCR-01, SCR-05, SCR-07 chưa được đo trên `main`; chưa đo trên điện thoại |
 | NFR-USAB-005 | Luồng demo chính chạy thành công 5 lần liền trên thiết bị mục tiêu | Chạy trên điện thoại, ghi kèm bản build | Cả nhóm | MUST | Chưa có |
 
 ## 3. Bảo mật và riêng tư
@@ -38,8 +38,8 @@ Chi tiết từng biện pháp và nơi trong mã: [08_bao-mat-rieng-tu.md](08_b
 | NFR-SEC-007 | Privacy mode ở SCR-03 / SCR-04, bật mặc định, bật / tắt bằng khiên trên header: chụp, quay, chiếu màn hình ra màu đen, ảnh xem trước trong danh sách app gần đây bị ẩn | Test, cần APK build từ mã này | Phạm Tuấn Anh | MUST | Đã có |
 | NFR-SEC-008 | Cache chỉ trong bộ nhớ, giới hạn kích thước, khoá theo phiên bản / checksum / biến thể | Test cache | Phạm Tuấn Anh | MUST | Đã có |
 | NFR-SEC-009 | WebView 3D ẩn danh: không cache, không DOM storage, không cookie, chỉ nhận hình học voxel | Test viewer, render smoke | Vũ Hùng Anh | MUST | Đã có |
-| NFR-SEC-010 | Kiểm tra chữ tự do (ghi chú, lý do gắn cờ) trên điện thoại: tối đa 500 ký tự, cảnh báo khi giống thông tin cá nhân | Test `checkNote`, render smoke | Nguyễn Gia Đức Trung | MUST | Đã có |
-| NFR-SEC-011 | Mọi thao tác ghi gắn với bí danh dự án (`project-reviewer`), không bao giờ lưu email | Test backend | Nguyễn Gia Đức Trung | MUST | Đã có |
+| NFR-SEC-010 | Kiểm tra chữ tự do (ghi chú, lý do gắn cờ) trên điện thoại khi gõ: tối đa 500 ký tự (quá thì không gửi), cảnh báo khi giống thông tin cá nhân; cảnh báo không chặn, nút đổi thành "Create anyway" / "Flag anyway" | Test `checkNote`, render smoke | Nguyễn Gia Đức Trung | MUST | Đã có |
+| NFR-SEC-011 | Mọi lần ghi của review (tạo, đổi trạng thái, đẩy một lát, lưu) gắn với bí danh dự án (`project-reviewer` mặc định), không bao giờ lưu email; finding không ghi người tạo | Test backend | Nguyễn Gia Đức Trung | MUST | Đã có |
 | NFR-SEC-012 | App ghi rõ nguồn dữ liệu, điều khoản, mã ca giả danh và "chỉ dùng cho nghiên cứu" | Test "About this data" | Bế Quốc Khánh | MUST | Đã có |
 | NFR-SEC-013 | Backend không mở ra ngoài: chỉ nghe `127.0.0.1`, giới hạn thân request 1 MiB, tắt trang tài liệu, không CORS, không liệt kê thư mục | Test transport, ghi kiểm tra cổng trên máy | Nguyễn Gia Đức Trung | MUST | Một phần: chưa ghi kiểm tra backend chỉ nghe 127.0.0.1 |
 
@@ -62,4 +62,4 @@ Chi tiết từng biện pháp và nơi trong mã: [08_bao-mat-rieng-tu.md](08_b
 | NFR-REP-001 | Kết quả truy được cấu hình mô hình, split, tiền / hậu xử lý, seed, checkpoint (manifest gói Contract 2, `ml/records`) | Test Contract 2, test ML | Bế Quốc Khánh | MUST | Đã có |
 | NFR-REP-002 | Chia dữ liệu theo ca, gộp ca có mask trùng, sàng lọc ảnh giống nhau (LASC 2018 không có bảng ca → bệnh nhân) | Test split | Bế Quốc Khánh | MUST | Đã có |
 | NFR-REP-003 | Số đo hiện ra ghi rõ mức tổng hợp, quần thể đánh giá và N | Test V3 | Bế Quốc Khánh | MUST | Đã có |
-| NFR-REP-004 | Chỉ gọi là "so sánh được" khi cùng quần thể / split, cùng phiên bản đánh giá, biến thể rõ ràng, cùng loại mask tham chiếu và chính sách hình học | Test ML và backend | Bế Quốc Khánh | MUST | Một phần: server chưa kiểm loại mask tham chiếu và chính sách hình học |
+| NFR-REP-004 | Chỉ gọi là "so sánh được" khi cùng quần thể / split, cùng phiên bản đánh giá, biến thể rõ ràng, cùng loại mask tham chiếu và chính sách hình học | Test ML và backend | Bế Quốc Khánh | MUST | Đã có |
