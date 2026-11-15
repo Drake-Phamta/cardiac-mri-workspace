@@ -1645,13 +1645,16 @@ function reviewBackend({ seedVersion = false } = {}) {
   }
 
   // --- one brush stroke at SOURCE resolution ---
-  const rectsBefore = marks(r, 'Rect').length;
+  // The edits are four paths (saved / unsaved, add / erase), one "M" per run; the number drawn is the number of runs.
+  const editMarks = () => marks(r, 'Path').filter((n) => typeof n.props.testID === 'string' && n.props.testID.startsWith('edit-'))
+    .reduce((sum, n) => sum + (n.props.d.match(/M/g) || []).length, 0);
+  const editsBefore = editMarks();
   await stroke(r, [500, 300]);
-  check('V4c', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && marks(r, 'Rect').length > rectsBefore,
+  check('V4c', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && editMarks() > editsBefore,
     'a one-finger stroke paints (radius 2 by default) and the slice reads UNSAVED');
 
   // Hold Source (V4 item 1): the source prediction alone, filled; the edits come back on release.
-  const rects = () => marks(r, 'Rect').length;
+  const rects = editMarks;
   const withEdits = rects();
   check('V4s', byId(r, 'source-outline')[0] && /^M\d+ \d+h\d+/.test(byId(r, 'source-outline')[0].props.d) && !byId(r, 'source-fill')[0],
     'the source is drawn as its edge (a path of pixel sides), not filled, while the edits show');

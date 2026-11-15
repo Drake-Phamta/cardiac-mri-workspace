@@ -56,8 +56,21 @@ const PIXEL_REASON = Object.freeze({
   BASE_MISMATCH: 'The server answered with another version than the review\'s latest, so the slice is not drawn. Refresh the review.',
 });
 
-function Runs({ runs, fill, opacity = 1 }) {
-  return runs.map((r, i) => <Rect key={i} x={r.x} y={r.y} width={r.len} height={1} fill={fill} opacity={opacity} />);
+// The runs of one kind of edit as ONE path. A stroke is hundreds of one-pixel-high runs and thirty strokes on a slice are
+// thousands; drawn as one <Rect> each they were thousands of native shapes that were re-extracted on every touch move, and the
+// phone's cost per frame rose from 16 ms to 39 ms after 30 strokes on one slice (device session 2026-11-15, r5). As a path they
+// are four shapes whatever the number of strokes. The saved layer's runs are the same array until a save, so its path is built once.
+export function runsPath(runs, kind) {
+  let d = '';
+  for (let i = 0; i < runs.length; i += 1) {
+    const r = runs[i];
+    if (r.kind === kind) d += `M${r.x} ${r.y}h${r.len}v1h-${r.len}z`;
+  }
+  return d;
+}
+function EditPath({ runs, kind, fill, opacity, testID }) {
+  const d = useMemo(() => runsPath(runs, kind), [runs, kind]);
+  return d ? <Path d={d} fill={fill} opacity={opacity} testID={testID} /> : null;
 }
 
 // A glass chip over the image; its text is cut to one line, so it never reaches past the picture's edge.
@@ -175,10 +188,10 @@ export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HE
               <Path d={layers.sourceOutline} fill="none" stroke={LAYER.source} strokeWidth={1.75 / t.zoom}
                 strokeLinecap="square" testID="source-outline" />
             )}
-            {edits && <Runs runs={layers.saved.filter((r) => r.kind === 'add')} fill={LAYER.savedAdd} opacity={0.75} />}
-            {edits && <Runs runs={layers.saved.filter((r) => r.kind === 'erase')} fill={LAYER.savedErase} opacity={0.85} />}
-            {edits && <Runs runs={layers.unsaved.filter((r) => r.kind === 'add')} fill={LAYER.unsavedAdd} opacity={0.75} />}
-            {edits && <Runs runs={layers.unsaved.filter((r) => r.kind === 'erase')} fill={LAYER.unsavedErase} opacity={0.75} />}
+            {edits && <EditPath runs={layers.saved} kind="add" fill={LAYER.savedAdd} opacity={0.75} testID="edit-saved-add" />}
+            {edits && <EditPath runs={layers.saved} kind="erase" fill={LAYER.savedErase} opacity={0.85} testID="edit-saved-erase" />}
+            {edits && <EditPath runs={layers.unsaved} kind="add" fill={LAYER.unsavedAdd} opacity={0.75} testID="edit-unsaved-add" />}
+            {edits && <EditPath runs={layers.unsaved} kind="erase" fill={LAYER.unsavedErase} opacity={0.75} testID="edit-unsaved-erase" />}
             {/* The brush ring: as wide as one stamp, around the pixel under the finger; white on a dark rim so it
                 shows on any image. */}
             {st.ring && (

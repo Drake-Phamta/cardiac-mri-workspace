@@ -359,3 +359,28 @@ test('RU15 the picture is fitted between the bar above and the panel below, and 
   ctl.fitView();
   assert.equal(ctl.getState().transform.zoom, Math.min(W / 576, (H - 56 - 200) / 576));
 });
+
+test('RU16 the saved layer is the same array while the person paints or undoes (it is not scanned on every touch)', async () => {
+  const ctl = await readyScreen();
+  ctl.setRadius(3);
+  ctl.touch.grant([at(380, 276)]);
+  ctl.touch.move([at(390, 286)]);
+  ctl.touch.release();
+  await ctl.save();
+  const saved = ctl.getState().layers.saved;
+  assert.ok(saved.length > 0);
+  // a second stroke, drawn in many moves: every state it passes through gives back the same saved array
+  ctl.touch.grant([at(450, 300)]);
+  for (let i = 1; i <= 12; i += 1) {
+    ctl.touch.move([at(450 + i * 3, 300 + i * 2)]);
+    assert.equal(ctl.getState().layers.saved, saved, `move ${i}: the saved layer is not rebuilt`);
+  }
+  ctl.touch.release();
+  const s = ctl.getState();
+  assert.equal(s.layers.saved, saved);
+  assert.ok(s.layers.unsaved.length > 0, 'the new stroke is still drawn as the unsaved layer');
+  // undoing the unsaved stroke does not touch the saved layer either
+  ctl.undo();
+  assert.equal(ctl.getState().layers.saved, saved);
+  assert.equal(ctl.getState().layers.unsaved.length, 0);
+});

@@ -59,6 +59,7 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
   const pixels = new Map();   // slice -> { kind, reason?, servedMaskId? (live: always the run's artifact), checksum? }
   const runsCache = new Map(); // slice -> source mask runs
   const outlineCache = new Map(); // slice -> the source mask's edge as an SVG path
+  const savedRunsCache = new Map(); // slice -> { bytes, runs }: where the saved version differs from the source, until a save replaces `bytes`
   const mriUris = new Map();   // slice -> { uri, reason } (live), absent in fixture mode
   const inflight = new Set();  // slices whose provided answers are being turned into pixels
   let runPending = false;     // waiting for provideRun
@@ -500,13 +501,24 @@ export function createReviewScreen({ runtime, params = {}, decodeMaskPng = null,
     if (!runsCache.has(z)) runsCache.set(z, maskRuns({ width: nx, height: ny, data: session.sourceSlice(z) }));
     if (!outlineCache.has(z)) outlineCache.set(z, outlinePath(session.sourceSlice(z), nx, ny));
     const saved = session.savedSlice(z);
+    // The saved layer does not change while the person paints, so it is not scanned on every touch (a 576 x 576 slice is
+    // 331 776 pixels); the same array comes back until a save gives the slice new bytes, so the canvas builds its path once.
+    let savedRuns = [];
+    if (saved) {
+      const kept = savedRunsCache.get(z);
+      if (kept && kept.bytes === saved) savedRuns = kept.runs;
+      else {
+        savedRuns = diffRuns(saved, session.sourceSlice(z), nx, ny);
+        savedRunsCache.set(z, { bytes: saved, runs: savedRuns });
+      }
+    }
     return Object.freeze({
       source: runsCache.get(z),
       // The source's edge, drawn as a line under the see-through edits, so where the prediction was stays visible.
       sourceOutline: outlineCache.get(z),
       // The saved correction relative to the source, then the unsaved edits
       // relative to what is saved - three layers a reader can tell apart.
-      saved: saved ? diffRuns(saved, session.sourceSlice(z), nx, ny) : [],
+      saved: savedRuns,
       unsaved: diffRuns(session.workingSlice(z), saved ?? session.sourceSlice(z), nx, ny),
     });
   }
