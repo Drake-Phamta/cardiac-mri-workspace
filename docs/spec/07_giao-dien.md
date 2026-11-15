@@ -203,6 +203,8 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
 - **Thành phần** (khung viewer như SCR-03: ảnh tràn màn hình, header nổi, không có thanh tab):
   - Header: Back, mã ca, dòng phụ "Raw prediction" (hoặc "Processed prediction"; không thêm chữ "review" vì "Raw prediction ·
     review" bị cắt ở 320 dp), chỉ báo "Fixture" khi ở FIXTURE, khiên Privacy mode, nút Info và "more". Header không ghi mã run.
+    Mã ca và dòng phụ nằm một dòng và chỉ phóng tới 1,15 lần, vì bốn nút quanh chúng chiếm chỗ không đổi: "CASE_0011" không còn
+    bị cắt thành "CASE_00…" ở 320 dp và cỡ chữ 1,3.
   - Góc trái trên: thẻ trạng thái của review ("Not reviewed", "Accepted", "Flagged", "Corrected") kèm mũi tên; chạm mở sheet
     "Review". Góc phải trên: "Edits" và tình trạng của lát đang xem: "Source" (lát còn bằng mask nguồn), "Unsaved edits",
     "Saved", hoặc "Source only" khi đang giữ nút Source.

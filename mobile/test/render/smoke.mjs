@@ -1575,6 +1575,13 @@ function reviewBackend({ seedVersion = false } = {}) {
   check('V4xa', onScreen(r, 'SCR-06') && byTestId(r, 'viewer-chrome') && tabBar(r).length === 0 && has(r, /^CASE_0061$/) && has(r, /^Raw prediction$/)
     && !/RUN_A|run RUN/.test(header) && byTestId(r, 'header-more') && byTestId(r, 'header-more').props.accessibilityLabel === 'Review: status, history, edits and view',
   'SCR-06 opts in to the viewer chrome: a floating bar with the case, "Raw prediction" (short enough for 320 dp), Info and "more" (no run id), and no tab bar');
+  // Responsive (device session r5): the bar's case id and subtitle are one line capped at the label cap, because Back, the shield, Info and
+  // "more" take a fixed 192 dp of a 320 dp bar: "CASE_0061" showed as "CASE_00..." at font scale 1.3.
+  {
+    const bar = (text) => r.root.findAll((n) => n.type === 'Text' && textOf(n) === text)[0];
+    check('RP-V4d', ['CASE_0061', 'Raw prediction'].every((t) => bar(t).props.numberOfLines === 1 && bar(t).props.maxFontSizeMultiplier === LABEL_FONT_CAP),
+      `SCR-06 bar: the case id and "Raw prediction" are one line, capped at font scale ${LABEL_FONT_CAP}`);
+  }
   // Privacy mode (V4 item 6): SCR-06 shows the MRI and the masks, so its bar has the shield of SCR-03 and SCR-04, on by
   // default. Without the module it is not lit and says it cannot block screenshots yet, instead of claiming protection.
   check('V4pm', byTestId(r, 'header-action-privacy') && byTestId(r, 'header-action-privacy').props.accessibilityLabel === 'Privacy mode: not available in this build',
