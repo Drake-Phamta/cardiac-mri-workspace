@@ -16,8 +16,8 @@ export const variantWord = (variant) => (Object.prototype.hasOwnProperty.call(VA
 
 // An experiment by its label, as people say it: EXP-D-100 -> "DINOv2 100 %". These are the study's seven experiments
 // (spec 08 section 2; the same words as SCR-01 and SCR-07). A screen folder does not import another one, so the table
-// is kept here, and test/v4_restyle.test.mjs compares it with the matrix of v3-study. An id outside the table has no
-// label, and the id itself is never shown on a main surface, so the answer is null.
+// is kept here, and test/v4_restyle.test.mjs (RV3) lists all seven labels. An id outside the table has no label, and
+// the id itself is never shown on a main surface, so the answer is null.
 const EXPERIMENT_LABEL = Object.freeze({
   'EXP-U-025': 'UNet 25 %',
   'EXP-U-050': 'UNet 50 %',

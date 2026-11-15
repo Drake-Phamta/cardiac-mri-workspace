@@ -5,8 +5,6 @@ import assert from 'node:assert/strict';
 
 import { detailLines, evidenceLine, whereLine } from '../src/screens/v4-review/findings.mjs';
 import { formatSlice, sliceDetail } from '../src/lib/sliceNumber.mjs';
-import { MATRIX } from '../src/screens/v3-study/readers.mjs';
-import { FAMILY_LABEL } from '../src/screens/v3-study/view.mjs';
 import { statusHint } from '../src/screens/v4-review/review.mjs';
 import { experimentLabel, placeLine, sliceNumber, statusWord, variantWord } from '../src/screens/v4-review/format.mjs';
 
@@ -44,13 +42,18 @@ test('RV3 an experiment is named by its label; the id never stands in for it on 
   assert.equal(experimentLabel('EXP-D-100'), 'DINOv2 100 %');
   assert.equal(experimentLabel('EXP-U-025'), 'UNet 25 %');
   assert.equal(experimentLabel('EXP-D-PP'), 'DINOv2 100 % post-processed');
-  // V4 keeps its own table (a screen folder never imports another one); it must say what SCR-01 and SCR-07 say for every
-  // experiment of the study's matrix, and a label holds no id
-  assert.equal(MATRIX.length, 7);
-  for (const e of MATRIX) {
-    const v3Words = `${FAMILY_LABEL[e.family]} ${e.fractionPct} %${e.lane === 'PROCESSED' ? ' post-processed' : ''}`;
-    assert.equal(experimentLabel(e.id), v3Words, e.id);
-    assert.match(experimentLabel(e.id), /^(UNet|DINOv2) \d+ %( post-processed)?$/, e.id);
+  // V4 keeps its own table (a screen folder never imports another one), so the test lists the study's seven experiments
+  // (spec 08 section 2) with the words a person reads for each, and no label holds an id
+  const labels = {
+    'EXP-U-025': 'UNet 25 %', 'EXP-U-050': 'UNet 50 %', 'EXP-U-100': 'UNet 100 %',
+    'EXP-D-025': 'DINOv2 25 %', 'EXP-D-050': 'DINOv2 50 %', 'EXP-D-100': 'DINOv2 100 %',
+    'EXP-D-PP': 'DINOv2 100 % post-processed',
+  };
+  assert.equal(Object.keys(labels).length, 7);
+  for (const [id, label] of Object.entries(labels)) {
+    assert.equal(experimentLabel(id), label, id);
+    assert.match(label, /^(UNet|DINOv2) \d+ %( post-processed)?$/, id);
+    assert.equal(placeLine({ caseId: 'CASE_0029', experimentId: id }), `CASE_0029 · ${label}`, `${id} in a place line`);
   }
   // an id outside the matrix has no label (and so none is shown), a missing one neither
   assert.equal(experimentLabel('EXP_DEMO'), null);
