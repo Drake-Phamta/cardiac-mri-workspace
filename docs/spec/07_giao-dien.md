@@ -202,7 +202,7 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
   đọc lát. Trong lúc đó header ghi "Opening the review".
 - **Thành phần** (khung viewer như SCR-03: ảnh tràn màn hình, header nổi, không có thanh tab):
   - Header: Back, mã ca, dòng phụ "Raw prediction · review" (hoặc "Processed prediction · review"), chỉ báo "Fixture" khi ở
-    FIXTURE, nút Info và "more". Header không ghi mã run.
+    FIXTURE, khiên Privacy mode, nút Info và "more". Header không ghi mã run.
   - Góc trái trên: thẻ trạng thái của review ("Not reviewed", "Accepted", "Flagged", "Corrected") kèm mũi tên; chạm mở sheet
     "Review". Góc phải trên: "Edits" và tình trạng của lát đang xem: "Source" (lát còn bằng mask nguồn), "Unsaved edits",
     "Saved", hoặc "Source only" khi đang giữ nút Source.
@@ -228,7 +228,7 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
   - Sheet Details (nút Info): "This review" (mã review, "Status … (revision n)", dự đoán, mã mask nguồn), "Where" (ca, run,
     thí nghiệm, "Slice 45 / 88 · z 44"), "Versions" (phiên bản mới nhất, mask nguồn và checksum của nó, số phiên bản,
     phiên bản mà nét sửa đang nối tiếp), "History, in full" (revision, giờ UTC đầy đủ, bí danh, việc đã làm, mã phiên bản,
-    lý do). Mã, revision, checksum và `z` chỉ nằm ở đây.
+    lý do), rồi "Privacy" (Privacy mode đang bật hay tắt, và vì sao). Mã, revision, checksum và `z` chỉ nằm ở đây.
 - **Luật trạng thái**: từ "Not reviewed" chọn được "Accept" hoặc "Flag". Từ "Accepted" chỉ còn "Flag", và app hỏi "Flag?"
   trước ("This review was Accepted. Flagging it keeps the earlier decision in the review history."). "Not reviewed" không
   bao giờ chọn được. "Corrected" không có nút: chỉ Save đưa tới đó, từ bất kỳ trạng thái nào. Review đã "Corrected" thì
@@ -276,7 +276,11 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
     Đóng sheet bằng nút đóng, phím back hay chạm ra ngoài đều là "Stay". "Clear cached images" bị từ chối khi còn nét chưa lưu.
 - **Điều hướng**: "New finding here" mở SCR-08 với form đã điền ca, lát, thí nghiệm của run và biến thể (còn nét chưa lưu thì
   app hỏi "Unsaved edits" trước). Back từ SCR-08 mở lại SCR-06 ở đúng biến thể và lát đó. Back về màn hình trước.
-- **Riêng tư**: SCR-06 chưa có Privacy mode (chặn chụp màn hình); chế độ đó chỉ có ở SCR-03 và SCR-04.
+- **Riêng tư**: SCR-06 hiện ảnh MRI và mask nên có Privacy mode như SCR-03 và SCR-04: bật mặc định, khiên trên header
+  ("Privacy mode: ON" hoặc "OFF", chạm để đổi), chụp, quay và chiếu màn hình ra màu đen, ảnh xem trước trong danh sách app
+  gần đây bị ẩn; rời màn hình thì bỏ chặn. Lựa chọn được nhớ trong phiên và dùng chung với SCR-03 và SCR-04 (tắt ở một màn
+  thì màn kia mở ra cũng tắt). APK chưa có `expo-screen-capture` thì khiên ghi "Privacy mode: not available in this build"
+  và không bao giờ nói là đã chặn. Chế độ có từ lúc màn hình mở, kể cả khi còn đang hỏi biến thể hay chưa mở được review.
 - Ảnh chụp màn hình: `docs/figures/screens/SCR-06.png` (chưa có).
 
 ### SCR-07 — Experiment Comparison (Bế Quốc Khánh)
@@ -339,6 +343,8 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
 - **Điều hướng**: "Open evidence" mở SCR-03 tại ca, lát, run, biến thể và vùng mà finding ghi, chỉ những thứ đó, không đoán;
   finding chỉ gắn thí nghiệm thì mở SCR-07. "Review / correct" mở SCR-06 của run, ở lát đó (kèm biến thể nếu finding ghi,
   không thì SCR-06 hỏi). Mở từ SCR-06 thì Back về SCR-06.
+- **Riêng tư**: SCR-08 không hiện ảnh MRI hay mask nào (danh sách, sheet của finding và file PDF chỉ có chữ), nên không có
+  Privacy mode và header không có khiên. Các màn hình hiện ảnh mà SCR-08 mở ra (SCR-03, SCR-06) có chế độ riêng.
 - Ảnh chụp màn hình: `docs/figures/screens/SCR-08.png` (chưa có).
 
 ### SCR-09 — Trạng thái lượt chạy phân tích
