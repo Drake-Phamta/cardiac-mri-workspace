@@ -4,6 +4,7 @@
 review ở góc trên trái, cột công cụ bên phải (Add, Erase, Pan, giữ Source, Undo, Redo), bảng dưới (Slice 45 / 88, Reset, Save, cỡ bút).
 Chạm thẻ trạng thái hoặc "more" mở **sheet Review**: Accept / Flag (bắt buộc lý do) / Not reviewed, lịch sử dạng dòng, Cancel edits, zoom,
 "New finding here" (mang theo case, run, lát và experiment). Mã, revision, checksum nằm ở **Details** (nút Info của shell; màn hình báo mục qua `nav.setContext`).
+Vì SCR-06 hiện ảnh MRI và mask, thanh trên có khiên **Privacy mode** như SCR-03 và SCR-04 (`usePrivacyMode('SCR-06')`, bật mặc định, nhớ trong phiên); SCR-08 chỉ có chữ nên không có khiên.
 SCR-08 là danh sách dòng dày (mới nhất trước): tab trạng thái, chip loại, Export PDF; chạm một dòng mở sheet với ghi chú đầy đủ, Open evidence, Review / correct, Resolve / Reopen và mọi mã.
 
 **File nào làm gì** (`.js` vẽ, `.mjs` quyết định và được `node --test` kiểm):
