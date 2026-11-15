@@ -214,9 +214,13 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
   - Ảnh: lát MRI; mask nguồn chỉ vẽ thành viền; nét sửa vẽ trong suốt bên trên, tách các lớp: đã lưu (thêm và xoá), chưa lưu
     thêm, chưa lưu xoá. Mỗi lớp là một path SVG (bốn path tất cả, dù lát có bao nhiêu nét), không phải một hình cho mỗi đoạn hàng:
     lần đo trên điện thoại cho chi phí vẽ mỗi khung tăng từ 16 lên 39 ms sau 30 nét trên một lát khi mỗi đoạn là một hình riêng; lớp
-    đã lưu không đổi khi đang vẽ nên không bị quét lại ở mỗi lần chạm. Mỗi nét ghi một dòng `CMW_STROKE` lên logcat (NFR-PERF-003):
-    thời gian từ lúc ngón chạm tới khung đầu tiên có nét, từ mỗi lần di ngón tới khung của nó, khoảng giữa các khung, số nét đã có
-    và số đoạn hàng đang vẽ; không có mã ca, mã run, toạ độ hay pixel. `mobile/scripts/stroke-timing-report.mjs` đọc dòng đó trên
+    đã lưu không đổi khi đang vẽ nên không bị quét lại ở mỗi lần chạm. Phiên cọ cũng không so sánh lại cả lát ở mỗi lần di ngón:
+    trạng thái của mỗi lát (nguồn, chưa lưu, đã lưu) được giữ tới khi lát bị ghi (một nhát làm đổi pixel, nét bị huỷ, Undo, Redo,
+    Reset, Cancel) hoặc cái nó được so với đổi (một lần Save), nên một lần di ngón chỉ so sánh lát dưới ngón dù đã bước qua bao nhiêu
+    lát. Trước đây mỗi lần di ngón so sánh cả từng lát đã mở (331 776 byte một lát chưa sửa), nên trên điện thoại một nét tốn 39 ms
+    trên lát vừa mở nhưng ~113 ms sau 3 lần bước lát và ~204 ms sau 6 lần (phiên vòng 6). Mỗi nét ghi một dòng `CMW_STROKE` lên
+    logcat (NFR-PERF-003): thời gian từ lúc ngón chạm tới khung đầu tiên có nét, từ mỗi lần di ngón tới khung của nó, khoảng giữa các
+    khung, số nét đã có, số lát đang mở và số đoạn hàng đang vẽ; không có mã ca, mã run, toạ độ hay pixel. `mobile/scripts/stroke-timing-report.mjs` đọc dòng đó trên
     máy tính. Chú giải ở góc dưới trái ghi bằng chữ "Source edge", "Saved", "Added", "Erased", nên không chỉ dựa
     vào màu. Khi một ngón đang vẽ, vòng tròn bút hiện quanh pixel nguồn dưới ngón, rộng bằng một nhát bút, kèm dòng "Add ·
     5 px" hoặc "Erase · 5 px".
