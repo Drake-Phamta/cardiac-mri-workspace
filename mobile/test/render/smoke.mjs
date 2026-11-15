@@ -124,6 +124,7 @@ const CaseExplorerScreen = (await imp('src/screens/v1-cases/CaseExplorerScreen.j
 const ExperimentComparisonScreen = (await imp('src/screens/v3-study/ExperimentComparisonScreen.js')).default;
 const FindingsScreen = (await imp('src/screens/v4-review/FindingsScreen.js')).default;
 const ReviewCorrectionScreen = (await imp('src/screens/v4-review/ReviewCorrectionScreen.js')).default;
+const { COLUMN_HEIGHT } = await imp('src/screens/v4-review/ReviewTools.js');
 const { decodeMaskPng } = await imp('src/lib/maskPng.js');
 const { encodePng, ellipseMask } = await imp('test/_png.mjs');
 const { generatedBundleJson, readContractJson } = await imp('test/_helpers.mjs');
@@ -1570,6 +1571,29 @@ function reviewBackend({ seedVersion = false } = {}) {
     check('RP-V4b', toolNames.every((n) => n && n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP
       && flatStyle(n.props.style).alignSelf === 'stretch' && flatStyle(n.props.style).textAlign === 'center'),
     'SCR-06 tool names (Add, Erase, Pan, Source): one line, as wide as the 48 dp button, capped at font scale 1.15: "Pan" was cut to "Pa" at 320 dp');
+    // Responsive (device session r5): the readout at the top right ("Edits", "Saved") is capped like a label in a corner and
+    // stays at the edge only where the tool column starts below it; on a short screen (320 dp: the panel wraps and is taller)
+    // it stops left of the column, which would otherwise hide "Saved" (it did, with the title cut to "CASE_00...").
+    const canvasView = r.root.findAll((n) => n.type === 'View' && n.props.__pan)[0];
+    const readoutBox = () => { for (let q = byId(r, 'mask-state')[0]; q; q = q.parent) { if (flatStyle(q.props.style).maxWidth === '55%') return q; } return null; };
+    const rightOf = () => flatStyle(readoutBox().props.style).right;
+    const chipsRight = () => flatStyle(byId(r, 'canvas-chips')[0].props.style).right;
+    const sized = async (width, height, panel) => {
+      await act(async () => {
+        canvasView.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width, height } } });
+        rowsEl.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: width - 32, height: panel - 33 } } });
+      });
+      await tick(30);
+    };
+    const labels = byId(r, 'mask-state')[0].parent.findAll((n) => n.type === 'Text');
+    const edges = async (width, height, panel) => { await sized(width, height, panel); return [rightOf(), chipsRight()]; };
+    const at384 = await edges(384, 781, 137);
+    const at320 = await edges(320, 648, 217);
+    const at320big = await edges(320, 648, 221);
+    await sized(400, 400, 137);
+    check('RP-V4c', labels.length === 2 && labels.every((n) => n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP)
+      && at384.join() === '16,16' && at320.join() === '80,80' && at320big.join() === '80,80' && COLUMN_HEIGHT === 325,
+    `SCR-06 readout and stamp chip: at the right edge on a 384 x 781 dp screen (${at384.join(' / ')} dp), left of the tool column on a 320 x 648 dp one at font 1.0 and 1.3 (${at320.join(' / ')}, ${at320big.join(' / ')} dp)`);
   }
   const header = texts(r).join(' | ');
   check('V4xa', onScreen(r, 'SCR-06') && byTestId(r, 'viewer-chrome') && tabBar(r).length === 0 && has(r, /^CASE_0061$/) && has(r, /^Raw prediction$/)
@@ -1636,8 +1660,8 @@ function reviewBackend({ seedVersion = false } = {}) {
   // and its message is a chip that stays inside the picture's edges.
   const cornerBox = (() => {
     for (let q = byId(r, 'mask-state')[0]; q; q = q.parent) {
-      const st = [].concat(q.props.style || []).flat();
-      if (st.some((x) => x && x.maxWidth === '55%' && typeof x.right === 'number')) return q;
+      const st = flatStyle(q.props.style);
+      if (st.maxWidth === '55%' && typeof st.right === 'number') return q;
     }
     return null;
   })();

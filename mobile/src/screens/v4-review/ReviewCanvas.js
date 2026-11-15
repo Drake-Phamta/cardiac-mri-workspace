@@ -4,7 +4,7 @@
 // message and the colour key. It also takes the touches: one finger paints, two fingers zoom and pan. What a touch
 // does is decided in reviewScreen.mjs (ctl.touch); this file only forwards touches and draws ctl's state.
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, PanResponder, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
@@ -12,10 +12,11 @@ import { runsToPath } from '../../lib/mask.mjs';
 import { Button, Tag } from '../../components/Controls';
 import { TopScrim } from '../../components/Floating';
 import { IconChevronDown } from '../../components/icons';
-import { color, errorClass, HAIRLINE, MIN_TOUCH, overlay, radius, size, space, type } from '../../components/theme';
+import { color, errorClass, HAIRLINE, LABEL_FONT_CAP, MIN_TOUCH, overlay, radius, size, space, type } from '../../components/theme';
 import { statusWord } from './format.mjs';
 import Notice from './Notice';
 import { MASK_STATE, PIXELS, TOOL } from './reviewScreen.mjs';
+import { COLUMN_HEIGHT } from './ReviewTools';
 
 // The bottom panel's height without the gesture inset (the app's SafeAreaView keeps that free) when its rows do not
 // wrap: 16 + the slice row 48 + 8 + the size row 48 + 16 + the hairline. The picture is fitted between the bar above and
@@ -24,6 +25,8 @@ import { MASK_STATE, PIXELS, TOOL } from './reviewScreen.mjs';
 export const PANEL_HEIGHT = 137;
 // The corner annotations sit under the floating bar, as in the mockup.
 const CORNER_TOP = size.appBar + space.s;
+// The top right readout ("Edits", then the slice's state) is two lines of the caption size, capped like a label in a fixed corner.
+const CORNER_TEXT_HEIGHT = 2 * Math.ceil(type.caption.lineHeight * LABEL_FONT_CAP);
 
 // The layers. The source prediction is drawn as the viewer draws a prediction (orange outline on a dark halo). Edits
 // are filled: a saved correction in violet, an unsaved add in green and an unsaved erase in pink (never a red /
@@ -92,6 +95,7 @@ export const NOTICE_MS = 4000;
 export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HEIGHT }) {
   const ref = useRef(null);
   const canvas = useRef(null);
+  const [canvasH, setCanvasH] = useState(null);
   // A message with no words is not shown: never an empty box over the picture.
   const notice = st.notice && st.notice.text ? st.notice : null;
   useEffect(() => {
@@ -121,11 +125,18 @@ export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HE
   const onLayout = useCallback((e) => {
     const { width, height } = e.nativeEvent.layout;
     canvas.current = { width, height };
+    setCanvasH(height);
     fitViewport();
     // Touches arrive in page coordinates whichever child they land on, so keep the canvas origin.
     if (ref.current) ref.current.measure((x, y, w, h, px, py) => { origin.current = { x: px, y: py }; });
   }, [fitViewport]);
 
+  // The tool column sits on the bottom panel at the right edge, so its top is its height above the panel. On a short screen
+  // (320 dp, where the panel wraps and is taller, or a large font) that top is above the bottom of the readout at the top
+  // right, and the readout and the stamp chip would be covered by it ("Saved" was hidden behind the column). Then they stop
+  // left of the column instead of at the edge; where the column starts lower, they stay at the edge as in the mockup.
+  const columnTop = canvasH === null ? Infinity : canvasH - bottomInset - space.l - COLUMN_HEIGHT;
+  const clearOfTools = columnTop < CORNER_TOP + CORNER_TEXT_HEIGHT + space.s ? space.l + size.toolbar + space.s : space.l;
   const t = st.transform;
   const layers = st.layers;
   const edits = layers && !st.sourceOnly;
@@ -190,14 +201,14 @@ export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HE
         <View><Tag label={statusWord(st.review.status)} tone={st.review.status === 'FLAGGED' ? 'warn' : 'neutral'} /></View>
         <IconChevronDown size={14} strokeWidth={2} color={color.t2} />
       </TouchableOpacity>
-      <View style={s.cornerRight} pointerEvents="none">
-        <Text style={[s.cornerLabel, s.right]}>Edits</Text>
+      <View style={[s.cornerRight, { right: clearOfTools }]} pointerEvents="none">
+        <Text style={[s.cornerLabel, s.right]} numberOfLines={1} maxFontSizeMultiplier={LABEL_FONT_CAP}>Edits</Text>
         {editsText ? (
-          <Text style={[s.cornerValue, s.right, unsaved && s.warn]} numberOfLines={1} testID="mask-state">{editsText}</Text>
+          <Text style={[s.cornerValue, s.right, unsaved && s.warn]} numberOfLines={1} maxFontSizeMultiplier={LABEL_FONT_CAP} testID="mask-state">{editsText}</Text>
         ) : null}
       </View>
 
-      <View style={s.chips} pointerEvents="none">
+      <View style={[s.chips, { right: clearOfTools }]} pointerEvents="none" testID="canvas-chips">
         {px && px.kind === PIXELS.SYNTHETIC && (
           <GlassChip text="Synthetic stand-in: fixture mode has no pixels. Not a prediction, not patient data." tint={color.warn} />
         )}
@@ -240,12 +251,12 @@ const shadow = { textShadowColor: '#000000', textShadowRadius: 6, textShadowOffs
 const s = StyleSheet.create({
   canvas: { flex: 1, backgroundColor: color.viewer, overflow: 'hidden' },
   statusBtn: { position: 'absolute', top: size.appBar, left: space.l, minHeight: MIN_TOUCH, flexDirection: 'row', alignItems: 'center', gap: space.xs },
-  cornerRight: { position: 'absolute', top: CORNER_TOP, right: space.l, maxWidth: '55%' },
+  cornerRight: { position: 'absolute', top: CORNER_TOP, maxWidth: '55%' },
   cornerLabel: { ...type.caption, color: color.t2, ...shadow },
   cornerValue: { ...type.caption, fontWeight: '500', color: color.t1, ...shadow },
   right: { textAlign: 'right' },
   warn: { color: color.warn },
-  chips: { position: 'absolute', top: CORNER_TOP + 2 * MIN_TOUCH - space.s, left: space.l, right: space.l, gap: space.xs, alignItems: 'flex-end' },
+  chips: { position: 'absolute', top: CORNER_TOP + 2 * MIN_TOUCH - space.s, left: space.l, gap: space.xs, alignItems: 'flex-end' },
   chip: {
     maxWidth: '100%', paddingHorizontal: space.s, paddingVertical: space.xs, borderRadius: radius.s,
     backgroundColor: color.glass, borderWidth: HAIRLINE, borderColor: color.glassEdge,

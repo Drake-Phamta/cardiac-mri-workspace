@@ -207,7 +207,10 @@ Thành phần chung của mọi màn hình (khung app, Phạm Tuấn Anh):
     bị cắt thành "CASE_00…" ở 320 dp và cỡ chữ 1,3.
   - Góc trái trên: thẻ trạng thái của review ("Not reviewed", "Accepted", "Flagged", "Corrected") kèm mũi tên; chạm mở sheet
     "Review". Góc phải trên: "Edits" và tình trạng của lát đang xem: "Source" (lát còn bằng mask nguồn), "Unsaved edits",
-    "Saved", hoặc "Source only" khi đang giữ nút Source.
+    "Saved", hoặc "Source only" khi đang giữ nút Source (hai dòng này và dòng "Add · 5 px" chỉ phóng tới 1,15 lần). Cột công cụ
+    nằm trên panel dưới nên đỉnh cột phụ thuộc chiều cao panel; ở màn hình thấp (320 dp, nơi panel xuống dòng nên cao hơn, hoặc
+    cỡ chữ lớn) cột vươn lên tới góc phải trên, khi đó "Edits" và "Add · 5 px" dừng ở bên trái cột thay vì sát mép phải, nên
+    "Saved" không bị cột che (trước đây ở 320 dp "Saved" chạm đỉnh cột, và ở cỡ chữ 1,3 bị che hẳn). Ở 384 dp chúng vẫn sát mép.
   - Ảnh: lát MRI; mask nguồn chỉ vẽ thành viền; nét sửa vẽ trong suốt bên trên, tách các lớp: đã lưu (thêm và xoá), chưa lưu
     thêm, chưa lưu xoá. Chú giải ở góc dưới trái ghi bằng chữ "Source edge", "Saved", "Added", "Erased", nên không chỉ dựa
     vào màu. Khi một ngón đang vẽ, vòng tròn bút hiện quanh pixel nguồn dưới ngón, rộng bằng một nhát bút, kèm dòng "Add ·

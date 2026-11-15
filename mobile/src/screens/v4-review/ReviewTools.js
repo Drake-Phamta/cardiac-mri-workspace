@@ -8,10 +8,15 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { IconButton } from '../../components/Controls';
 import { FloatingToolbar, ToolButton } from '../../components/Floating';
 import { IconEye } from '../../components/icons';
-import { color, LABEL_FONT_CAP, size, type } from '../../components/theme';
+import { color, HAIRLINE, LABEL_FONT_CAP, MIN_TOUCH, size, type } from '../../components/theme';
 import { MODE, TOOL } from './reviewScreen.mjs';
 import { IconBrush, IconEraser, IconMove, IconRedo, IconUndo } from './toolIcons';
 import Why from './Why';
+
+// The height of the column, from the sizes it is made of: four 52 dp tools, the 1 dp line, Undo and Redo (48 dp each), 2 dp
+// between its 7 children, 3 dp padding and the 1 dp edge all round. The canvas uses it to see whether the column reaches
+// the corner readout at the top right (ReviewCanvas); the dump of the phone gave 325 dp.
+export const COLUMN_HEIGHT = 4 * size.tool + HAIRLINE + 2 * MIN_TOUCH + 6 * 2 + 2 * 3 + 2 * HAIRLINE;
 
 // Press and hold to see the source prediction alone; releasing brings the edits back. It looks like a ToolButton, but
 // never dims while the finger is down (a pressed TouchableOpacity fades to 20%, which read as "disabled", B6):
