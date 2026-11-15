@@ -244,6 +244,15 @@ so the `10` §8 state model looks and behaves the same on every screen.
   and **A9 30-step** (the TC-PERF-001 sequence, a warm pass then a measured pass). The phone computes
   nothing: `node mobile/scripts/slice-timing-report.mjs <logcat.txt>` prints n / p50 / p95 per pass
   (nearest-rank), and keeps DEV-build samples apart.
+- **Stroke timing (TC-PERF-003, NFR-PERF-003)** — SCR-06 writes one line per stroke when its last frame has been shown:
+  `CMW_STROKE {"stroke","slice","tool","px","strokes_before","runs_start","runs_end","ms_to_frame","moves","move_p50","move_p95","move_max","frames","gap_p50","gap_max","end","dev","mode"}`
+  (`src/screens/v4-review/strokeTiming.mjs` says what each field is). `ms_to_frame` runs from the gesture's start in JS to the
+  first `requestAnimationFrame` after the update that drew the first stamp; `move_*` is the same for each later move, `gap_*`
+  the time between frames while painting, `strokes_before` and `runs_*` what the cost is read against. No case, run or review id,
+  no coordinate and no pixel is logged. On the laptop: `adb logcat --pid <pid> -v threadtime > logcat.txt`, paint (about 30
+  strokes on one slice, then a few on another), then `node mobile/scripts/stroke-timing-report.mjs logcat.txt` prints n / p50 /
+  p95 / max by how many strokes were already committed and judges p95 <= 100 ms. The time leaves out the touch panel and ends at
+  the frame callback, up to one frame before the pixels are lit.
 
 ## V2 screen (SCR-05) - a working skeleton
 

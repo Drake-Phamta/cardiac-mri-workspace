@@ -16,6 +16,7 @@ import { color, errorClass, HAIRLINE, LABEL_FONT_CAP, MIN_TOUCH, overlay, radius
 import { statusWord } from './format.mjs';
 import Notice from './Notice';
 import { MASK_STATE, PIXELS, TOOL } from './reviewScreen.mjs';
+import { createStrokeTimer } from './strokeTiming.mjs';
 import { COLUMN_HEIGHT } from './ReviewTools';
 
 // The bottom panel's height without the gesture inset (the app's SafeAreaView keeps that free) when its rows do not
@@ -117,17 +118,19 @@ export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HE
     return () => clearTimeout(timer);
   }, [notice, ctl]);
   const origin = useRef({ x: 0, y: 0 });
+  // One CMW_STROKE line per stroke (strokeTiming.mjs): the time from the touch to the first frame that shows it, per move, per frame.
+  const timer = useMemo(() => createStrokeTimer({ dev: typeof __DEV__ !== 'undefined' ? __DEV__ : null }), []);
   const points = (evt) => evt.nativeEvent.touches.map((t) => ({ x: t.pageX - origin.current.x, y: t.pageY - origin.current.y }));
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (evt) => ctl.touch.grant(points(evt)),
+    onPanResponderGrant: (evt) => { timer.touchStart(); ctl.touch.grant(points(evt)); },
     onPanResponderStart: (evt) => ctl.touch.fingers(points(evt)),
-    onPanResponderMove: (evt) => ctl.touch.move(points(evt)),
-    onPanResponderRelease: () => ctl.touch.release(),
-    onPanResponderTerminate: () => ctl.touch.terminate(),
-  }), [ctl]);
+    onPanResponderMove: (evt) => { timer.touchMove(); ctl.touch.move(points(evt)); },
+    onPanResponderRelease: () => { timer.touchEnd('release'); ctl.touch.release(); },
+    onPanResponderTerminate: () => { timer.touchEnd('terminated'); ctl.touch.terminate(); },
+  }), [ctl, timer]);
 
   // Fit the picture between the bar and the panel. It runs when the canvas is laid out and again when the panel's
   // height changes (a wrapped row): a view the person zoomed or panned stays as it is, only its fit is new.
@@ -160,6 +163,18 @@ export default function ReviewCanvas({ ctl, st, onStatus, bottomInset = PANEL_HE
   const editsText = word && st.sourceOnly ? 'Source only' : word;
   const unsaved = st.slice && st.slice.maskState === MASK_STATE.UNSAVED && !st.sourceOnly;
   const mri = st.slice ? st.slice.mriUri : null;
+  // After every render, tell the timer what is on screen; it logs a stroke once its last frame has been shown.
+  useEffect(() => {
+    timer.rendered({
+      strokeActive: Boolean(st.brush && st.brush.strokeActive),
+      slice: st.slice ? st.slice.index : null,
+      tool: st.brush ? st.brush.tool : null,
+      px: st.brushPx,
+      strokes: st.brush ? st.brush.undoDepth : 0,
+      runs: layers ? layers.saved.length + layers.unsaved.length : 0,
+      mode: st.fixture ? 'fixture' : 'live',
+    });
+  });
   const stamp = st.ring ? `${st.brush.tool === TOOL.ERASE ? 'Erase' : 'Add'} · ${st.brushPx} px` : null;
   return (
     <View style={s.canvas} ref={ref} collapsable={false} onLayout={onLayout} {...responder.panHandlers}>

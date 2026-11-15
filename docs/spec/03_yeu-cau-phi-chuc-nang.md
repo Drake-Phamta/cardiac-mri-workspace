@@ -10,7 +10,7 @@ trên máy tính của nhóm (Windows), điện thoại nối qua cáp USB. Các
 |---|---|---|---|---|---|
 | NFR-PERF-001 | Chuyển sang lát đã cache: p95 ≤ 200 ms qua 30 bước; không tải cả khối 3D mỗi cử chỉ (tải từng lát PNG) | Kịch bản A9 / L4 trên điện thoại (nhấn giữ số lát ở panel dưới SCR-03), log mạng theo cử chỉ; bản thử nghiệm p95 98,72 ms | Phạm Tuấn Anh | MUST | Một phần: chờ đo trên APK gộp |
 | NFR-PERF-002 | Xoay / zoom 3D: FPS trung vị ≥ 20, không khựng > 500 ms | Đo FPS trên điện thoại; bản thử nghiệm lưới L0 đạt 59,88 FPS | Vũ Hùng Anh | MUST | Một phần: chờ đo SCR-05 có lớp lỗi trên APK gộp |
-| NFR-PERF-003 | Nét bút phản hồi ≤ 100 ms trên máy, không mất mẫu nào đã vẽ | Test không mất mẫu (tự động); đo thời gian trên điện thoại, bản thử nghiệm tối đa 30,48 ms | Nguyễn Gia Đức Trung | MUST | Một phần: chờ đo trên APK gộp |
+| NFR-PERF-003 | Nét bút phản hồi ≤ 100 ms trên máy, không mất mẫu nào đã vẽ | Test không mất mẫu (tự động); app ghi một dòng `CMW_STROKE` cho mỗi nét (từ lúc chạm tới khung đầu tiên có nét, từng lần di ngón, khoảng giữa các khung; không ghi mã ca, mã run hay toạ độ) và `mobile/scripts/stroke-timing-report.mjs` tính p50 / p95 / max theo số nét đã có trên lát rồi kết luận p95 ≤ 100 ms; bản thử nghiệm tối đa 30,48 ms; phiên 2026-11-15 (vòng 5) đo từ bên ngoài app chưa xác nhận được (nét đầu trên lát 166–212 ms, gồm 40–100 ms độ trễ lệnh bơm) và thấy chi phí mỗi khung tăng 16 → 39 ms sau 30 nét | Nguyễn Gia Đức Trung | MUST | Một phần: app đã ghi thời gian nét và đã sửa nguyên nhân chi phí tăng (mỗi đoạn hàng một hình SVG, nay là bốn path), chờ một phiên điện thoại với APK mới |
 | NFR-PERF-004 | Yêu cầu bất đồng bộ trả lời trong 2 s, giao diện không đứng | — | Cả nhóm | MUST | Hướng phát triển |
 
 ## 2. Khả dụng

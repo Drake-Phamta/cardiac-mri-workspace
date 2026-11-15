@@ -1652,6 +1652,16 @@ function reviewBackend({ seedVersion = false } = {}) {
   await stroke(r, [500, 300]);
   check('V4c', textOf(byId(r, 'mask-state')[0]) === 'Unsaved edits' && editMarks() > editsBefore,
     'a one-finger stroke paints (radius 2 by default) and the slice reads UNSAVED');
+  // NFR-PERF-003: the stroke wrote one CMW_STROKE line, with times and counts and nothing that names a case or a place on the slice.
+  await tick(60);
+  {
+    const lines = logs.filter((l) => l.startsWith('CMW_STROKE '));
+    const rec = lines.length ? JSON.parse(lines[0].slice(11)) : null;
+    check('V4st', lines.length === 1 && rec.stroke === 1 && rec.tool === 'add' && rec.px === 5 && rec.end === 'release' && rec.mode === 'live' && rec.dev === false
+      && Number.isFinite(rec.ms_to_frame) && rec.ms_to_frame >= 0 && rec.runs_end >= rec.runs_start && rec.moves === 0 && rec.strokes_before === 0
+      && !/CASE_|RUN_|REVIEW|REVMASK|sha256|https?:/.test(lines[0]),
+    `one stroke, one CMW_STROKE line: ${lines[0] || '-'}`);
+  }
 
   // Hold Source (V4 item 1): the source prediction alone, filled; the edits come back on release.
   const rects = editMarks;
