@@ -126,9 +126,9 @@ the voxel-index frame with the identity transform.
 |---|---|---|---|---|---|
 | Clustering cell (voxels) | 1 (exact) | 1.25 | 2 | 4 | 8 |
 
-These are the five levels of the offline real-mask frontier run of the 3D viewer prototype
-(`prototypes/3d-viewer/harness/real_mesh_frontier.py`). Level numbers follow that run, not the older
-`prototypes/3d-viewer/mesh/out/mesh_levels.json` numbering (cells 1, 2, 3, 4).
+These are the five levels of the offline real-mask frontier run of the 3D viewer prototype.
+Level numbers follow that run, not the older `prototypes/3d-viewer/mesh/out/mesh_levels.json`
+numbering (cells 1, 2, 3, 4).
 
 **DR-008c is decided as L0** (2026-10-01, Spike B S-1). Its rule (Day 22 override): DR-008c = the fastest
 level whose B5 ≤ ±1 source slice. Today's offline Spike B evidence shows only

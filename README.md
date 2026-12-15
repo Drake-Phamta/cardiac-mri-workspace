@@ -54,7 +54,7 @@ và chế độ fixture của app dùng dữ liệu giả sinh từ chính hợp
 | `data/` | Manifest của bộ dữ liệu và phép chia train/validation/holdout, báo cáo kiểm dữ liệu (không có ảnh) |
 | `tests/` | Fixture hình học chuẩn dùng chung cho backend và CI |
 | `tools/` | Công cụ: kiểm và chia dữ liệu, chạy luồng demo qua API (`e2e`), bộ chạy holdout (`ml`), phiên đo trên điện thoại (`device`) |
-| `prototypes/` | Mã thử nghiệm trước khi làm sản phẩm: viewer 3D, đo khả năng train, đo tải qua mạng |
+| `prototypes/` | Mã thử nghiệm trước khi làm sản phẩm: kiểm hình học và dựng lưới 3D, đo khả năng train, đo tải qua mạng |
 | `docs/` | Tài liệu trên, hình kết quả, đặc tả |
 | `.github/` | CI (`workflows/guardrails.yml`) và mẫu pull request |
 
@@ -97,14 +97,20 @@ powershell -ExecutionPolicy Bypass -File mobile\scripts\build-release.ps1 -Mode 
 ## Chạy test
 
 Tất cả chạy từ thư mục gốc repo, không cần điện thoại hay GPU. Số trong ngoặc là kết quả lần chạy gần nhất.
+Với bản giải nén từ tệp zip (không có lịch sử git), hãy chạy một lần lệnh tạo repo ở đầu khối lệnh bên dưới, vì vài
+test của backend và ML kiểm các ràng buộc gắn với git: không ghi dữ liệu dẫn xuất từ ảnh bệnh nhân vào trong repo, bản
+ghi phải là tệp đã commit, và mỗi lượt chạy ghi lại commit của mã.
 
 ```powershell
-# mobile: test logic (273 test, tự sinh bundle fixture bằng Python; 16 test cần fast-png bị bỏ qua nếu chưa chạy
-# npm ci) và render smoke (217 kiểm, cần npm ci)
+# chỉ với bản giải nén từ tệp zip: tạo repo git và commit một lần
+git init -q; git add -A; git -c user.name=nhom1 -c user.email=nhom1@example.com commit -qm "ban nop"
+
+# mobile: test logic (454 test, tự sinh bundle fixture bằng Python; các test cần fast-png bị bỏ qua nếu chưa chạy
+# npm ci) và render smoke (521 kiểm, cần npm ci)
 node --test mobile/test/*.test.mjs
 cd mobile; npm ci; npm run test:render; cd ..
 
-# backend (125 test) và lưới 3D (141 test)
+# backend (137 test) và lưới 3D (143 test)
 python -m pytest backend/tests -q -p no:cacheprovider
 python -m pytest backend/mesh/tests -q -p no:cacheprovider
 
@@ -136,10 +142,13 @@ kiểm checksum của đặc tả, và chặn commit ảnh y tế, checkpoint, s
 Mỗi người giải thích được mã trong thư mục của mình: file `.js` vẽ màn hình, file `.mjs` cạnh nó quyết định (test
 bằng `node --test`), và README ngắn trong thư mục nói file nào làm gì. Phần kiêm nhiệm ghi trong ngoặc.
 
-## Trạng thái (2026-11-14)
+## Trạng thái của bản nộp
 
-Có: app chạy hai chế độ fixture và live, đủ khung các màn hình V1–V4; backend có route cho đủ 28 endpoint của hợp đồng;
-kết quả DINOv2 trên 54 case holdout (Dice 3D trung bình 0,6390, sau hậu xử lý 0,6590); luồng demo H1–H10 chạy được qua
-API (trừ bước so sánh UNet). Chưa có: UNet
-chưa train nên chưa so sánh được UNet với DINOv2; biểu diễn lỗi trên mô hình 3D chưa làm; phần lớn yêu cầu còn thiếu
-bằng chứng chạy trên điện thoại. Chưa yêu cầu MUST nào được nghiệm thu chính thức (trạng thái từng yêu cầu: [docs/spec/02_yeu-cau-chuc-nang.md](docs/spec/02_yeu-cau-chuc-nang.md)).
+Đây là bản mã nguồn cuối của nhóm; mã của app trùng với bản APK nhóm đã dùng để demo trên điện thoại.
+
+Có: app chạy hai chế độ fixture và live với đủ tám màn hình SCR-01 tới SCR-08; backend phục vụ đủ 29 endpoint của
+hợp đồng API bản 1.2.0; hình 3D có điểm lỗi theo từng vùng và nối về đúng lát 2D. Các bộ test tự động ở trên đều đạt
+trên bản này, và app đã chạy thử trên điện thoại Galaxy A17 với backend thật.
+
+Chưa có: họ UNet chưa được huấn luyện trong quy trình sản phẩm nên chưa so sánh UNet với DINOv2 trên dữ liệu thật;
+app chưa hiện số đo theo milimét; app chỉ dùng được qua cáp USB. Chi tiết ở báo cáo của nhóm (Chương 5 và Kết luận).
