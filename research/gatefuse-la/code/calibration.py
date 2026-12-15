@@ -1,6 +1,6 @@
 """Calibration of the predicted probabilities, and seed disagreement as a warning sign.
 
-Runs: GateFuse and U-Net with the IP recipe, on the IP split (runs/, 8 and 72
+Runs: GateFuse and U-Net with the base recipe, on the main split (runs/, 8 and 72
 labelled volumes, 3 seeds) and on the CV folds (runs_ml/, when present).
 
   ECE    expected calibration error over 15 equal-width bins of p, the predicted
@@ -230,7 +230,7 @@ def gate_vs_unet(vols: pd.DataFrame) -> pd.DataFrame:
     parts = []
     for metric in ("ece", "brier", "ece_ts"):
         table = S.per_volume(vols, metric)
-        pairs = [(f"{w}_gate_{lab}", f"{w}_unet_{lab}") for w in ("ip", "cv") for lab in ("few", "full")]
+        pairs = [(f"{w}_gate_{lab}", f"{w}_unet_{lab}") for w in ("main", "cv") for lab in ("few", "full")]
         parts.append(S.compare(table, pairs, metric, higher_is_better=False).assign(metric=metric))
     return S.concat(parts)
 
@@ -250,7 +250,7 @@ def flagging(dis: pd.DataFrame) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- figures
 def plot_reliability(rel: pd.DataFrame, out: Path):
-    panels = sorted({a.split("_", 1)[0] + "_" + a.rsplit("_", 1)[1] for a in rel.arm})    # ip_few, cv_full ...
+    panels = sorted({a.split("_", 1)[0] + "_" + a.rsplit("_", 1)[1] for a in rel.arm})    # main_few, cv_full ...
     if not panels:
         return
     fig, axes = S.plt.subplots(1, len(panels), figsize=(2.9 * len(panels), 3.0), squeeze=False)
@@ -262,7 +262,7 @@ def plot_reliability(rel: pd.DataFrame, out: Path):
             if len(r):
                 ax.plot(r.mean_p, r.frac_atrium, marker=marker, ms=5, color=S.MODEL_COLOR[model],
                         label="GateFuse" if model == "gate" else "U-Net")
-        ax.set_title(f"{'IP test' if where == 'ip' else 'CV folds'}, {lab} labels", fontsize=9)
+        ax.set_title(f"{'main test' if where == 'main' else 'CV folds'}, {lab} labels", fontsize=9)
         ax.set_xlabel("mean predicted p in bin")
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1)
@@ -272,18 +272,18 @@ def plot_reliability(rel: pd.DataFrame, out: Path):
 
 
 def plot_disagreement(dis: pd.DataFrame, out: Path):
-    dis = dis[dis.arm.str.startswith("ip_")].dropna(subset=["disagreement"])
+    dis = dis[dis.arm.str.startswith("main_")].dropna(subset=["disagreement"])
     labs = sorted(set(dis.arm.str.rsplit("_", n=1).str[1]))
     if not labs:
         return
     fig, axes = S.plt.subplots(1, len(labs), figsize=(3.4 * len(labs), 3.0), squeeze=False)
     for ax, lab in zip(axes[0], labs):
         for model, marker in (("gate", "o"), ("unet", "s")):
-            d = dis[dis.arm == f"ip_{model}_{lab}"]
+            d = dis[dis.arm == f"main_{model}_{lab}"]
             ax.scatter(d.disagreement, d.mean_dice, s=28, marker=marker, color=S.MODEL_COLOR[model],
                        edgecolors="white", linewidths=1, label="GateFuse" if model == "gate" else "U-Net")
         ax.axhline(BAD_DICE, color=S.INK2, lw=0.8, ls="--")
-        ax.set_title(f"IP test, {lab} labels", fontsize=9)
+        ax.set_title(f"main test, {lab} labels", fontsize=9)
     fig.supxlabel("seed disagreement = 1 - mean Dice between the masks of the seeds", fontsize=8)
     axes[0, 0].set_ylabel("mean Dice over seeds")
     axes[0, 0].legend(frameon=False, fontsize=8, loc="lower left")
@@ -302,7 +302,7 @@ def main(argv=None):
         print(f"skipped {len(unfinished)} unfinished runs: " + ", ".join(r.name for r in unfinished))
     runs, vols, dis, rel = analyse(run_dirs)
     if runs.empty:
-        print("no GateFuse or U-Net run with the IP recipe found")
+        print("no GateFuse or U-Net run with the base recipe found")
         return
     runs.to_csv(out / "calibration_runs.csv", index=False)
     summ = summarise_runs(runs)

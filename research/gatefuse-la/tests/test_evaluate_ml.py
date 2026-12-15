@@ -32,7 +32,7 @@ def runs(tmp_path_factory, fake_run):
 def test_describe_run_gives_night1_runs_the_default_options(runs):
     info = evaluate_ml.describe_run(runs / "runs" / "gate_few_s0")
     assert info["source"] == "runs" and info["run"] == "gate_few_s0"
-    assert (info["fusion"], info["loss"], info["aug"], info["split_set"]) == ("token", "bce_dice", "none", "ip")
+    assert (info["fusion"], info["loss"], info["aug"], info["split_set"]) == ("token", "bce_dice", "none", "main")
 
 
 def test_describe_run_names_the_split_file_and_drops_fusion_for_unet(runs):
@@ -66,7 +66,7 @@ def test_scores_every_run_split_variant_and_volume(tiny_work, runs, tmp_path):
     assert np.allclose(perfect.dice, 1.0) and np.allclose(perfect.hd95, 0.0)
     flipped = df[(df.run == "lc_n4_unet_s1") & (df.pp == "raw")]
     assert (flipped.dice < 0.95).all()
-    assert set(df.split) == {"val", "test"} and set(df.split_set) == {"ip", "n4"}
+    assert set(df.split) == {"val", "test"} and set(df.split_set) == {"main", "n4"}
     summary = pd.read_csv(tmp_path / "summary.csv")
     assert len(summary) == 2 * 2 * 4 and (summary.n_vols == 1).all()
 

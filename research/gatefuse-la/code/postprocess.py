@@ -1,4 +1,4 @@
-"""Step 4 - morphological post-processing (chapter 7).
+"""Step 4 - morphological post-processing.
 
 The network predicts every axial slice independently, so the stacked 3D mask
 can contain detached blobs and small holes. The variants below are compared

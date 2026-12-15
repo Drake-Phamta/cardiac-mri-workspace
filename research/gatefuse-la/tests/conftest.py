@@ -14,7 +14,7 @@ CODE = Path(__file__).resolve().parents[1] / "code"
 sys.path.insert(0, str(CODE))
 
 CANVAS, GRID, FEAT_DIM = 256, 32, 768      # fixed in config.py
-TINY_SPLITS = {"train": ["T1", "T2", "T3"], "val": ["V1"], "test": ["S1"], "few": ["T1", "T2"]}
+TINY_SPLITS = {"train": ["T1", "T2", "T3"], "val": ["VAL1"], "test": ["S1"], "few": ["T1", "T2"]}
 
 
 def make_tiny_work(root: Path) -> Path:
@@ -92,7 +92,7 @@ def fake_run(tiny_work):
 
 
 SCORE_DEFAULTS = dict(source="runs", model="gate", labels="few", fusion="token", width=128, unet_base=16,
-                      loss="bce_dice", aug="none", split_set="ip", n_train_vols=8, iters=2000)
+                      loss="bce_dice", aug="none", split_set="main", n_train_vols=8, iters=2000)
 
 
 @pytest.fixture(scope="session")

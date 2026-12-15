@@ -2,7 +2,7 @@
 
 For the learning-curve runs of GateFuse and U-Net (n = 4, 8, 16, 36, 72; see
 learning_curve.py), per test volume (mean over seeds) and for each variant of
-postprocess.py (lcc, lcc_fill, lcc_fill_close; the IP report uses lcc_fill_close):
+postprocess.py (lcc, lcc_fill, lcc_fill_close; the original model uses lcc_fill_close):
 
   Dice gain = Dice after post-processing - Dice raw        (> 0: better)
   HD95 gain = HD95 raw - HD95 after post-processing        (> 0: smaller distance)

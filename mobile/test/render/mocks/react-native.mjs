@@ -29,6 +29,8 @@ export const StyleSheet = {
   create: (s) => s, absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }, hairlineWidth: 1,
 };
 export const PanResponder = { create: (cfg) => ({ panHandlers: { __pan: cfg } }) };
+// The system font scale (Settings > Font size): a check sets globalThis.__fontScale and renders again.
+export const PixelRatio = { getFontScale: () => (typeof globalThis.__fontScale === 'number' ? globalThis.__fontScale : 1), get: () => 2 };
 // The window of a 384 dp phone at the default font size; a check changes it through globalThis.__window (FitText reads fontScale).
 export function useWindowDimensions() {
   return { width: 384, height: 832, scale: 3.375, fontScale: 1, ...(globalThis.__window || {}) };
@@ -75,5 +77,5 @@ export const AppState = {
 
 export default {
   View, Text, ScrollView, TouchableOpacity, Pressable, TextInput, Image, ActivityIndicator, StatusBar, Modal, FlatList,
-  StyleSheet, PanResponder, BackHandler, Alert, AppState, useWindowDimensions,
+  StyleSheet, PanResponder, PixelRatio, BackHandler, Alert, AppState, useWindowDimensions,
 };

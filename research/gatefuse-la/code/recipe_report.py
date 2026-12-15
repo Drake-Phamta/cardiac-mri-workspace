@@ -1,20 +1,20 @@
 """Which U-Net training recipe works best with 8 labelled volumes?
 
 Six recipes = loss {bce_dice, soft_dice, focal_tversky} x augmentation {none, on},
-U-Net on the IP 8-volume set, 3 seeds each:
-  bce_dice+none   the IP U-Net, night-1 runs/unet_few_s*
+U-Net on the main 8-volume set, 3 seeds each:
+  bce_dice+none   the base U-Net, night-1 runs/unet_few_s*
   the other five  runs_ml/recipe_<loss>_aug<aug>_s*
 GateFuse (night-1 runs/gate_few_s*) is the reference to beat; it cannot be
 augmented itself, because it reads features cached from the original slices.
 
   Friedman over the recipes (test Dice; one score per volume = the mean over seeds)
-  Wilcoxon + bootstrap CI against the IP U-Net (Holm over 5) and against GateFuse (Holm over 6)
-  gap closed = (recipe - IP U-Net) / (GateFuse - IP U-Net); the plan asks whether a recipe closes >= 50 %
+  Wilcoxon + bootstrap CI against the base U-Net (Holm over 5) and against GateFuse (Holm over 6)
+  gap closed = (recipe - base U-Net) / (GateFuse - base U-Net); the plan asks whether a recipe closes >= 50 %
   best recipe = the highest VALIDATION Dice (mean over seeds of the mean over the 8 validation
                 volumes). The test set plays no part in the choice. Night 3 trains it at 72 volumes.
 
 Once the chosen recipe has been trained at 72 volumes (runs_ml/recipe72_best_s*), it is compared there with the
-IP U-Net (night-1 runs/unet_full_s*) and with GateFuse (runs/gate_full_s*), on the 20 test volumes, exactly like
+base U-Net (night-1 runs/unet_full_s*) and with GateFuse (runs/gate_full_s*), on the 20 test volumes, exactly like
 the 8-volume comparisons: one score per volume = the mean over seeds, Wilcoxon + bootstrap CI, Holm over the two
 comparisons of each metric (Dice, HD95). The three arms are named like at 8 volumes.
 
@@ -43,13 +43,13 @@ RECIPES = [f"{loss}+{aug}" for aug in AUGS for loss in LOSSES]
 BASELINE = "bce_dice+none"
 GATE = "GateFuse"
 N_SEEDS = 3
-LABELS = {8: "few", 72: "full"}          # the IP training set: the first 8 volumes, or all 72
+LABELS = {8: "few", 72: "full"}          # the main training set: the first 8 volumes, or all 72
 
 
 def recipe_arm(r, n_vols=8):
-    """<loss>+<aug> for a U-Net trained on the first n_vols volumes of the IP split (8 or 72), GateFuse for the
-    IP gate there."""
-    if r.split_set != "ip" or r.labels != LABELS[n_vols] or r.n_train_vols != n_vols:
+    """<loss>+<aug> for a U-Net trained on the first n_vols volumes of the main split (8 or 72), GateFuse for the
+    original gate there."""
+    if r.split_set != "main" or r.labels != LABELS[n_vols] or r.n_train_vols != n_vols:
         return None
     if r.model == "unet" and r.unet_base == 16:
         return f"{r.loss}+{r.aug}"
@@ -91,7 +91,7 @@ def choose(table):
                   provisional=bool(incomplete), incomplete_recipes=incomplete,
                   val_dice_of_every_recipe={r.arm: float(r.val_dice) for r in rec.itertuples()})
     if best.arm == BASELINE:
-        choice["note"] = "the IP U-Net is best: night-1 runs/unet_full_s* already train it at 72 volumes"
+        choice["note"] = "the base U-Net is best: night-1 runs/unet_full_s* already train it at 72 volumes"
     else:
         choice["night3_args"] = {str(s): ["code/train_ml.py", "--model", "unet", "--labels", "full", "--loss", loss,
                                           "--aug", aug, "--seed", str(s), "--device", "cuda", "--out",
@@ -100,17 +100,17 @@ def choose(table):
 
 
 def at_72(test, val, recipe):
-    """The recipe chosen on validation against the IP U-Net and GateFuse at 72 labelled volumes.
+    """The recipe chosen on validation against the base U-Net and GateFuse at 72 labelled volumes.
 
     test and val hold the rows of the arms named by recipe_arm(r, 72). Same statistics as the 8-volume
     comparisons: one score per volume = the mean over seeds, then stats_ml.compare (Wilcoxon, bootstrap CI)
     with Holm over the two comparisons of each metric. Returns (arms, comparisons), or None while the recipe
-    has no runs at 72 volumes (or is the IP U-Net itself, which needs none)."""
+    has no runs at 72 volumes (or is the base U-Net itself, which needs none)."""
     arms = [recipe, BASELINE, GATE]
     if recipe == BASELINE or any(a not in set(test.arm) for a in arms):
         return None
     dice, hd95 = S.per_volume(test, "dice"), S.per_volume(test, "hd95")
-    role = {recipe: "chosen", BASELINE: "ip_unet", GATE: "gatefuse"}
+    role = {recipe: "chosen", BASELINE: "base_unet", GATE: "gatefuse"}
     val_dice = val.groupby(["arm", "seed"]).dice.mean().groupby("arm").mean()
     rows = []
     for metric, table in (("dice", dice), ("hd95", hd95)):
@@ -169,7 +169,7 @@ def main(argv=None):
     if res:
         print(f"Friedman over {res['k']} recipes, {res['n_vols']} volumes: chi2 {res['statistic']:.2f}, "
               f"p {res['p']:.4f}, Kendall W {res['kendall_w']:.3f}")
-    comp = S.concat([S.compare(dice, [(r, BASELINE) for r in RECIPES if r != BASELINE], "vs_ip_unet"),
+    comp = S.concat([S.compare(dice, [(r, BASELINE) for r in RECIPES if r != BASELINE], "vs_base_unet"),
                      S.compare(dice, [(r, GATE) for r in RECIPES], "vs_gatefuse")])
     comp.to_csv(out / "comparisons.csv", index=False)
     if len(comp):
@@ -185,7 +185,7 @@ def main(argv=None):
         big = at_72(S.with_arm(test_rows, partial(recipe_arm, n_vols=72)),
                     S.with_arm(val_rows, partial(recipe_arm, n_vols=72)), choice["recipe"])
         if big is None:
-            print(f"72 volumes: nothing to compare ({choice['recipe']} has no scored runs there, or is the IP U-Net)")
+            print(f"72 volumes: nothing to compare ({choice['recipe']} has no scored runs there, or is the base U-Net)")
         else:
             arms72, comp72 = big
             arms72.to_csv(out / "recipe72_arms.csv", index=False)

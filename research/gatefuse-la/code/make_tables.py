@@ -13,13 +13,13 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as C  # noqa: E402
 
-NAME = {"classical": "Cổ điển (Otsu + hình thái)", "unet": "U-Net 2D (từ đầu)", "dinov3": "A: DINOv3",
-        "mricore": "B: MRI-CORE", "concat": "C: Ghép nối", "gate": r"\textbf{D: GateFuse (đề xuất)}",
-        "gatedge": r"\textbf{D+: GateFuse + nhánh Sobel}"}
-SHORT = {"classical": "Cổ điển", "unet": "U-Net", "dinov3": "DINOv3", "mricore": "MRI-CORE",
-         "concat": "Ghép nối", "gate": "GateFuse", "gatedge": "D+"}
+NAME = {"classical": "Classical (Otsu + morphology)", "unet": "2D U-Net (from scratch)", "dinov3": "A: DINOv3",
+        "mricore": "B: MRI-CORE", "concat": "C: Concatenation", "gate": r"\textbf{D: GateFuse (proposed)}",
+        "gatedge": r"\textbf{D+: GateFuse + Sobel branch}"}
+SHORT = {"classical": "Classical", "unet": "U-Net", "dinov3": "DINOv3", "mricore": "MRI-CORE",
+         "concat": "Concat", "gate": "GateFuse", "gatedge": "D+"}
 ORDER = ["classical", "unet", "dinov3", "mricore", "concat", "gate", "gatedge"]
-PP_NAME = {"raw": "Ngưỡng 0{,}5", "lcc": "+ TPLT lớn nhất", "lcc_fill": "+ lấp lỗ", "lcc_fill_close": "+ đóng"}
+PP_NAME = {"raw": "Threshold 0.5", "lcc": "+ largest component", "lcc_fill": "+ hole filling", "lcc_fill_close": "+ closing"}
 MODELS_EA = ["unet", "dinov3", "mricore", "concat", "gate", "gatedge"]
 MACRO_MODEL = {"classical": "Classical", "unet": "Unet", "dinov3": "Dino", "mricore": "Mri",
                "concat": "Concat", "gate": "Gate", "gatedge": "GateEdge"}
@@ -52,11 +52,11 @@ def results_table(summary, eff, labels, models):
     rows = {m: row(summary, m, labels) for m in models}
     rows = {m: r for m, r in rows.items() if r is not None}
     if not rows:
-        return r"\textit{(chưa có kết quả)}"
+        return r"\textit{(no results yet)}"
     for k, better in (("dice", max), ("jaccard", max), ("hd95", min), ("asd", min), ("vol_err", min)):
         best[k] = better(r[f"{k}_mean"] for r in rows.values())
     lines = [r"\begin{tabular}{lrccccc}", r"\toprule",
-             r"Phương pháp & Tham số học & Dice $\uparrow$ & Jaccard $\uparrow$ & HD95 (vx) $\downarrow$ & ASD (vx) $\downarrow$ & $|\Delta V|$ (\%) $\downarrow$\\",
+             r"Method & Trainable parameters & Dice $\uparrow$ & Jaccard $\uparrow$ & HD95 (vx) $\downarrow$ & ASD (vx) $\downarrow$ & $|\Delta V|$ (\%) $\downarrow$\\",
              r"\midrule"]
     for m, r in rows.items():
         e = eff[(eff.model == m) & (eff.labels == labels)]
@@ -75,7 +75,7 @@ def results_table(summary, eff, labels, models):
 def pp_table(summary):
     models = ["unet", "dinov3", "mricore", "concat", "gate", "gatedge"]
     lines = [r"\begin{tabular}{l" + "cc" * len(models) + "}", r"\toprule",
-             "Hậu xử lý & " + " & ".join(rf"\multicolumn{{2}}{{c}}{{{SHORT[m]}}}" for m in models) + r"\\",
+             "Post-processing & " + " & ".join(rf"\multicolumn{{2}}{{c}}{{{SHORT[m]}}}" for m in models) + r"\\",
              " & " + " & ".join(["Dice & HD95"] * len(models)) + r"\\", r"\midrule"]
     for pp, name in PP_NAME.items():
         cells = []
@@ -107,9 +107,9 @@ def wilcoxon_table(w):
     pairs = [("mricore", "dinov3"), ("concat", "dinov3"), ("gate", "dinov3"), ("gate", "mricore"),
              ("gate", "concat"), ("gatedge", "gate"), ("gate", "unet"), ("gatedge", "unet")]
     lines = [r"\begin{tabular}{lrrrrrr}", r"\toprule",
-             r" & \multicolumn{3}{c}{72 khối có nhãn} & \multicolumn{3}{c}{8 khối có nhãn}\\",
+             r" & \multicolumn{3}{c}{72 labelled volumes} & \multicolumn{3}{c}{8 labelled volumes}\\",
              r"\cmidrule(lr){2-4}\cmidrule(lr){5-7}",
-             r"So sánh & $\Delta$Dice & thắng & $p$ & $\Delta$Dice & thắng & $p$\\", r"\midrule"]
+             r"Comparison & $\Delta$Dice & wins & $p$ & $\Delta$Dice & wins & $p$\\", r"\midrule"]
     for a, b in pairs:
         cells = []
         for labels in ("full", "few"):

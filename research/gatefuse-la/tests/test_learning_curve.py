@@ -55,7 +55,7 @@ def fake_curve_scores(make_scores, with_extras=True):
     for model in L.MODELS:
         fields = dict(model=model, fusion="token" if model == "gate" else "none")
         for n in L.NESTED:
-            split = "ip" if n in (8, 72) else f"n{n}"
+            split = "main" if n in (8, 72) else f"n{n}"
             labels = "few" if n < 16 else "full"
             parts.append(make_scores(curve(n, model) + noise + rng.normal(0, 0.005, 20), split_set=split,
                                      labels=labels, n_train_vols=n, **fields))
@@ -79,7 +79,7 @@ def test_main_writes_points_gap_fit_draws_and_schedule(make_scores, tmp_path):
     cross = pd.read_csv(out / "crossover.csv").iloc[0]
     assert cross.n_star == pytest.approx(L.crossover((0.92, 0.2, 0.5), (0.92, 0.6, 0.8)), rel=0.3)
     assert cross.boot_lo <= cross.n_star <= cross.boot_hi
-    assert set(pd.read_csv(out / "draws.csv").set) == {"n8 (IP few)", "n8_draw1", "n8_draw2"}
+    assert set(pd.read_csv(out / "draws.csv").set) == {"n8 (main few)", "n8_draw1", "n8_draw2"}
     sched = pd.read_csv(out / "schedule.csv")
     assert (sched[sched.family == "long_minus_short"]["diff"] > 0).all()
     assert (out / "learning_curve.png").exists() and (out / "gap.png").exists()
@@ -88,7 +88,7 @@ def test_main_writes_points_gap_fit_draws_and_schedule(make_scores, tmp_path):
 def test_main_works_with_night1_points_only(make_scores, tmp_path, capsys):
     scores = fake_curve_scores(make_scores, with_extras=False)
     path = tmp_path / "per_case.csv"
-    scores[scores.split_set == "ip"].to_csv(path, index=False)
+    scores[scores.split_set == "main"].to_csv(path, index=False)
     L.main(["--scores", str(path), "--out", str(tmp_path / "out")])
     printed = capsys.readouterr().out
     assert "missing" in printed and "gate_n4" in printed and "no fit yet" in printed

@@ -37,16 +37,18 @@ giả danh `CASE_0001` … `CASE_0154`. Mọi biện pháp dưới đây đều 
 
 | Biện pháp | Ở đâu | ID |
 |---|---|---|
-| WebView chạy ẩn danh, không cache, không DOM storage, không cookie; vào trang chỉ có hình học voxel (không mã ca, run, mask, địa chỉ server hay checksum); rời màn hình thì giải phóng bộ nhớ GPU | `mobile/src/screens/v2-3d/Inspector3DScreen.js`, `inspector3d.mjs`, `viewerHtml.mjs` | NFR-SEC-009 |
-| Không hiện mm, mL; trục ghi theo voxel, không ghi hướng giải phẫu vì hình học chưa kiểm định | `viewerHtml.mjs`, hợp đồng (`unvalidated_geometry_rule`) | PR-SCI-02 |
-| Lưới và file lỗi dẫn xuất ghi ra thư mục ngoài repo, ghi một lần, kiểm sha256 mỗi lần đọc | `backend/mesh/build_cache.py`, `backend/app/meshes.py` | FR-3D-001 |
+| WebView chạy ẩn danh (`incognito`), tắt cache (`LOAD_NO_CACHE`), DOM storage, cookie bên thứ ba và truy cập file, chỉ nạp trang tĩnh nhúng sẵn (không địa chỉ mạng nào); vào trang chỉ có hình học theo voxel (byte lưới; mã vùng, loại, vị trí, số voxel, cỡ và cờ "nhỏ" của từng điểm lỗi; số lát và chữ số lát; chiều cao header và panel dưới), không có mã ca, run, mask, địa chỉ server hay checksum; rời màn hình thì app gửi lệnh `dispose` để trang giải phóng bộ nhớ GPU | `mobile/src/screens/v2-3d/Inspector3DScreen.js`, `inspector3d.mjs`, `viewerHtml.mjs` | NFR-SEC-009 |
+| Không hiện mm, mL: gizmo trục chỉ có ba chữ x, y, z; nghĩa của chúng (trục voxel, không phải hướng giải phẫu) và câu "Voxel-index frame. Geometry is not validated: no millimetres are shown." nằm ở sheet Details; file lỗi chỉ có chỉ số và số voxel | `viewerHtml.mjs`, `inspector3d.mjs` (`AXES_NOTE`), `Inspector3DScreen.js` (`geometryNote`), `backend/mesh/error_geometry.py`, hợp đồng (`unvalidated_geometry_rule`) | PR-SCI-02 |
+| Lưới (`<sha256 mask>.l0.cmesh`) và file lỗi (`<sha256 dự đoán>.<sha256 GT>.errors.json`) ghi vào `derived_meshes/` ngoài repo (bước dựng từ chối thư mục nằm trong git work tree, `OUTPUT_INSIDE_GIT_WORKTREE`), không bao giờ ghi đè (file có sẵn mà không khớp thì bước dựng dừng với `CHECKSUM_CONFLICT`, kể cả file lỗi nêu bề mặt khác lưới hiện tại); mỗi lần phục vụ backend băm lại byte và chỉ trả khi khớp sha256 trong địa chỉ | `backend/mesh/build_cache.py`, `backend/app/meshes.py`, `backend/app/routes/health.py` | FR-3D-001 |
+| Log request chỉ ghi digest và loại (`mesh`, `error_geometry`) của byte lưới và byte lỗi, không ghi chính byte | `backend/app/middleware.py` | NFR-SEC-003 |
 
 ## 4. Bế Quốc Khánh — SCR-01, SCR-07
 
 | Biện pháp | Ở đâu | ID |
 |---|---|---|
-| Trang "About this data": nguồn LASC 2018, điều khoản, mã ca giả danh, chỉ số tổng hợp, "chỉ dùng cho nghiên cứu" | `mobile/src/screens/v3-study/about.mjs`, `AboutDataSheet.js` | NFR-SEC-012 |
-| SCR-01 và SCR-07 chỉ hiện số tổng hợp và chỉ số từng ca, không có ảnh; ca chỉ suy luận là dòng WITHHELD không có số | `screens/v3-study/readers.mjs`, `view.mjs` | UC-16 |
+| Sheet "About this data" (SCR-01, SCR-07): nguồn LASC 2018 và đường dẫn, điều khoản, mã ca giả danh (`CASE_0001` … `CASE_0154`, không tên, ngày sinh hay số hồ sơ), "Counts and scores only", "Not for diagnosis or treatment decisions"; chữ thường, không có phiên bản, mã thí nghiệm hay tên capability | `mobile/src/screens/v3-study/about.mjs` (`aboutData`), `AboutDataSheet.js` | NFR-SEC-012 |
+| SCR-01 và SCR-07 chỉ hiện số tổng hợp, chỉ số từng ca và mã ca giả danh, không có ảnh MRI (hình cạnh tên bộ dữ liệu ở SCR-01 là hình vẽ minh hoạ); ca chỉ suy luận là dòng WITHHELD không có số | `screens/v3-study/readers.mjs`, `view.mjs`, `DatasetThumb.js` | UC-16 |
+| Mã thí nghiệm, phiên bản bộ dữ liệu, tên capability, phiên bản chỉ số và luật chọn ca không hiện trên trang; chúng nằm trong sheet Details (nút Info) và các sheet của SCR-07 | `about.mjs` (`studyDetails`, `runDetails`), `nav.setContext` | NFR-SEC-012 |
 
 ## 5. Nguyễn Gia Đức Trung — SCR-06, SCR-08, API backend
 

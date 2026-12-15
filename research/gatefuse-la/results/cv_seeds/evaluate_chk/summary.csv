@@ -1,0 +1,3 @@
+run,source,model,labels,fusion,width,unet_base,loss,aug,split_set,n_train_vols,iters,seed,split,pp,dice,jaccard,hd95,asd,vol_err,n_vols
+chk_gate_few_s0_newfeat,runs_ml,gate,few,token,128,16,bce_dice,none,main,8,2000,0,test,raw,0.852842613050489,0.748246509778598,13.495558619318842,2.741152973617859,11.760765048180287,20
+gate_few_s0,runs,gate,few,token,128,16,bce_dice,none,main,8,2000,0,test,raw,0.8526996881863049,0.7508908599245644,12.50140839447112,2.6532026346024953,10.915858044758888,20

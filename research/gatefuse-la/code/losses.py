@@ -1,10 +1,10 @@
 """Training losses by name, for train_ml.py --loss.
 
 Every loss takes the logits and the 0/1 target, both (B, 1, H, W), and returns
-a scalar. Like the IP loss, the overlap terms are computed per slice with a
+a scalar. Like the base loss, the overlap terms are computed per slice with a
 smoothing constant eps = 1 and then averaged over the batch.
 
-  bce_dice       0.5 * BCE + 0.5 * (1 - soft Dice): the IP loss
+  bce_dice       0.5 * BCE + 0.5 * (1 - soft Dice): the base loss
   soft_dice      1 - soft Dice alone, without the BCE term
   focal_tversky  focal Tversky loss (Abraham and Khan, ISBI 2019): weighs missed
                  atrium (FN) more than false alarms (FP) and focuses on slices

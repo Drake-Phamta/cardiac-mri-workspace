@@ -1,7 +1,7 @@
 """Split files for 5-fold cross-validation over the 80 non-test volumes.
 
-The IP test set (20 volumes) is left out entirely. The other 80 volumes (the
-IP training and validation lists) are shuffled once with numpy seed 0 and cut
+The main test set (20 volumes) is left out entirely. The other 80 volumes (the
+main training and validation lists) are shuffled once with numpy seed 0 and cut
 into 5 groups of 16. For fold k:
 
   test   group k (16 volumes). Over the 5 folds every one of the 80 volumes is
@@ -34,9 +34,9 @@ N_FEW = 8
 SEED = 0
 
 
-def make_folds(ip: dict, seed: int = SEED) -> dict:
-    """ip: the IP split with "train", "val" and "test" lists. Returns {file name: split}."""
-    vols = ip["train"] + ip["val"]
+def make_folds(splits: dict, seed: int = SEED) -> dict:
+    """splits: the main split with "train", "val" and "test" lists. Returns {file name: split}."""
+    vols = splits["train"] + splits["val"]
     if len(vols) % N_FOLDS:
         raise ValueError(f"{len(vols)} volumes do not split into {N_FOLDS} equal folds")
     shuffled = [vols[i] for i in np.random.default_rng(seed).permutation(len(vols))]

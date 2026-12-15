@@ -2,7 +2,7 @@
 
 For every wrong voxel (false positive or false negative) we record
   * whether it lies in the band of +-2 voxels around the reference surface
-    (computed with 3D dilation/erosion, chapter 7), and
+    (computed with 3D dilation/erosion), and
   * whether its slice lies in the top or bottom 20 % of the atrium's
     slice range (or outside it) - where the pulmonary veins and the floor of
     the atrium are.

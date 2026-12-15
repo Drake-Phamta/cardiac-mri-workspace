@@ -14,7 +14,7 @@ from conftest import SCORE_DEFAULTS
 ARMS = {"bce_dice+none": (0.82, 0.80), "soft_dice+none": (0.83, 0.81), "focal_tversky+none": (0.83, 0.80),
         "bce_dice+on": (0.84, 0.82), "soft_dice+on": (0.84, 0.84), "focal_tversky+on": (0.86, 0.82),
         "GateFuse": (0.85, 0.83)}
-# the same at 72 volumes: the recipe chosen on validation is clearly behind the IP U-Net and GateFuse
+# the same at 72 volumes: the recipe chosen on validation is clearly behind the base U-Net and GateFuse
 ARMS72 = {"bce_dice+none": (0.91, 0.90), "soft_dice+on": (0.88, 0.86), "GateFuse": (0.905, 0.89)}
 
 
@@ -69,7 +69,7 @@ def test_best_recipe_is_chosen_on_validation_not_test(make_scores, tmp_path):
     assert table.loc["bce_dice+none", "gap_closed"] == pytest.approx(0) and \
         table.loc["GateFuse", "gap_closed"] == pytest.approx(1)
     comp = pd.read_csv(tmp_path / "out" / "comparisons.csv")
-    assert (comp[comp.family == "vs_ip_unet"].b == "bce_dice+none").all() and len(comp) == 5 + 6
+    assert (comp[comp.family == "vs_base_unet"].b == "bce_dice+none").all() and len(comp) == 5 + 6
     assert pd.read_csv(tmp_path / "out" / "friedman.csv").k.iloc[0] == 6
     assert (tmp_path / "out" / "recipes.png").exists()
     assert not (tmp_path / "out" / "recipe72_arms.csv").exists()          # no run of the chosen recipe at 72 volumes
@@ -120,7 +120,7 @@ def test_the_chosen_recipe_is_compared_at_72_volumes_pairing_by_volume(make_scor
     test, (arms, comp) = arms_at_72(make_scores)
     dice = arms[arms.metric == "dice"].set_index("arm")
     assert list(arms.metric) == ["dice"] * 3 + ["hd95"] * 3
-    assert dice.role.to_dict() == {"soft_dice+on": "chosen", "bce_dice+none": "ip_unet", "GateFuse": "gatefuse"}
+    assert dice.role.to_dict() == {"soft_dice+on": "chosen", "bce_dice+none": "base_unet", "GateFuse": "gatefuse"}
     assert (dice.n_vols == 20).all() and (dice.n_seeds == 3).all()
     for arm in dice.index:                                           # the mean over volumes of the mean over seeds
         assert dice.loc[arm, "mean"] == pytest.approx(test[test.arm == arm].dice.mean())
@@ -139,7 +139,7 @@ def test_the_chosen_recipe_is_compared_at_72_volumes_pairing_by_volume(make_scor
 def test_72_volume_comparison_needs_all_three_arms(make_scores):
     for missing in ARMS72:
         assert arms_at_72(make_scores, {k: v for k, v in ARMS72.items() if k != missing})[1] is None
-    assert arms_at_72(make_scores, recipe="bce_dice+none")[1] is None             # the IP U-Net chosen: nothing to add
+    assert arms_at_72(make_scores, recipe="bce_dice+none")[1] is None             # the base U-Net chosen: nothing to add
 
 
 def test_main_writes_the_72_volume_tables(make_scores, tmp_path):
