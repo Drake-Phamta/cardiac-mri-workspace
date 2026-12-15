@@ -46,6 +46,20 @@ const inIcon = (n) => { for (let p = n; p; p = p.parent) if (isIcon(p)) return t
 // text a person reads, so the helpers that list the screen's texts leave it out, as they leave out the icons.
 const inProbe = (n) => { for (let p = n; p; p = p.parent) if (p.props && p.props.testID === 'fit-probe') return true; return false; };
 const marks = (r, type) => r.root.findAll((n) => n.type === type && !inIcon(n));
+// Touch targets: a pressable that declares a height (or minHeight) reaches 48 dp with its hitSlop. Pressables sized
+// by their content (the metric strip's cells, a segment between its padding) declare none and are not measured.
+const flatStyle = (st) => (Array.isArray(st) ? Object.assign({}, ...st.map(flatStyle)) : (st && typeof st === 'object' ? st : {}));
+const shortPressables = (r) => r.root.findAll((n) => n.type === 'TouchableOpacity').filter((n) => {
+  const st = flatStyle(n.props.style);
+  const h = st.height ?? st.minHeight;
+  const slop = n.props.hitSlop || {};
+  return typeof h === 'number' && h + (slop.top || 0) + (slop.bottom || 0) < 48;
+});
+// The texts of the sheet with this testID, or null while it is closed (a closed sheet draws nothing).
+const sheetTexts = (r, testID) => {
+  const modal = r.root.findAll((n) => n.type === 'Modal').find((m) => m.findAll((x) => x.props && x.props.testID === testID).length > 0);
+  return modal ? modal.findAll((x) => x.type === 'Text').map(textOf) : null;
+};
 const nodeMock = { createNodeMock: () => ({ measure: (cb) => cb(0, 0, 400, 400, 0, 0) }) };
 async function layout(r) {
   // SCR-06's bottom panel measures its own rows (a height, not the 400 x 400 of a canvas), so it is not given the canvas size.
@@ -842,19 +856,98 @@ function noRunBackend() {
   });
   await tick(60);
   check('V3R1', onScreen(r, 'SCR-01') && has(r, /^Fixture$/), 'SCR-01 renders under the Fixture indicator');
-  check('V3R1', has(r, /^Study STUDY_DEMO$/) && has(r, /^1 of 7 matrix experiments listed by the server$/)
-    && has(r, /^Outliers \(DR-010\)$/) && has(r, /^1 finding returned$/), 'SCR-01 draws its model: study, matrix, outliers, findings');
-  await press(r, 'Open the comparison (SCR-07)');
+  check('V3R1', has(r, /^Study STUDY_DEMO$/) && has(r, /^Dataset$/) && has(r, /^fixture dataset$/) && has(r, /^About this data$/)
+    && has(r, /^Median Dice · UNet vs DINOv2$/) && has(r, /^Lowest Dice · /), 'SCR-01 draws its model: study, dataset, counts, median Dice, lowest Dice');
+  check('V3R12', !texts(r).some((t) => /sha256|ground_truth_evaluation|inference_review|SCR-0\d|DATASET_FIXTURE|version fixture|DR-\d|EXP-/.test(t)),
+    'no developer text on the main surface: no checksum, capability name, screen id, dataset id or experiment id');
+  const tileText = (id) => r.root.findAll((n) => n.props && n.props.testID === id).flatMap((n) => n.findAll((x) => x.type === 'Text').map(textOf));
+  check('V3R9', ['Cases', '2', 'in this study'].every((t) => tileText('scr01-tile-cases').includes(t))
+    && ['Findings', '1', 'open'].every((t) => tileText('scr01-tile-findings').includes(t))
+    && ['Resolved', '0', 'findings'].every((t) => tileText('scr01-tile-resolved').includes(t))
+    && has(r, /^1 evaluation$/) && has(r, /^1 inference & review$/),
+  `metric strip: ${['cases', 'findings', 'resolved'].map((k) => tileText(`scr01-tile-${k}`).join(' / ')).join(' | ')}`);
+  check('V3R9', has(r, /^No UNet vs DINOv2 pair is judged comparable yet\.$/)
+    && texts(r).filter((t) => t === 'Not compared').length === 3 && has(r, /^0 of 3 comparable$/),
+  'median Dice rows: no pair is compared, so "Not compared", no number and one plain sentence under the rows');
+  check('V3R9', !has(r, /not available to compare/), 'the per-pair reasons (they name runs by id) are not on the page');
+  check('V3R16', r.root.findAll((n) => n.props && n.props.testID === 'scr01-thumb')[0].findAll((n) => n.type === 'Path').length >= 3 && !has(r, /^No image/), 'the dataset picture is a drawing: slice, chamber and a contour');
+  const sheetOpen = () => r.root.findAll((n) => n.type === 'Modal').some((m) => m.findAll((x) => x.props && x.props.testID === 'about-data').length > 0);
+  check('V3R11', !sheetOpen(), '"About this data" is closed until asked for');
+  await press(r, 'About this data');
+  check('V3R11', sheetOpen() && has(r, /^https:\/\/www\.cardiacatlas\.org\/atriaseg2018-challenge\/atria-seg-data\/$/)
+    && has(r, /^The dataset has 154 cases, named CASE_0001 to CASE_0154/) && has(r, /^This study lists 2 of them, so the case list skips some of the numbers\.$/)
+    && has(r, /Not for diagnosis or treatment decisions/)
+    && has(r, /^This is the LASC 2018 challenge data, not the later LAScarQS 2022 data\.$/)
+    && has(r, /^In this study the dataset is named "fixture dataset"\.$/) && has(r, /^Fixture mode: every number/),
+  'the sheet names the source, LASC 2018, the case IDs, research use only, the dataset by name and that fixture numbers are placeholders');
+  check('V3R11', has(r, /^The lowest-Dice list shows the few cases where an experiment's prediction overlaps the reference outline least/),
+    'the sheet explains the lowest-Dice list in one plain sentence');
+  // P2: plain language only. The version, the server details and the exact rule are in the Details sheet (V3R21).
+  const aboutTexts = sheetTexts(r, 'about-data') || [];
+  check('V3R11', aboutTexts.length > 0 && !aboutTexts.some((t) => /sha256|manifest|version|ground_truth_evaluation|inference_review|reconstruction_3d|Capabilities|experiment summary|SERVER DETAILS|EXP-|case_id|DATASET_FIXTURE|not available to compare|ties:/i.test(t)),
+  'the About sheet holds no developer text: no version string, server details, capability names, experiment ids or tie-break');
+  await act(async () => { byTestId(r, 'about-data-close').props.onPress(); });
+  check('V3R11', !sheetOpen(), 'Close closes it');
+  // A pair that cannot open says why in words: a tap on a "Not compared" Median Dice row names the runs, not their ids.
+  check('V3R23', !has(r, /^Cannot open: /), 'no "Cannot open" line until a link is tapped');
+  await press(r, '25 % data');
+  const cannotOpen = texts(r).filter((t) => /^Cannot open: /.test(t));
+  check('V3R23', cannotOpen.length === 1 && cannotOpen[0] === 'Cannot open: UNet 25 %, DINOv2 25 % not available to compare'
+    && onScreen(r, 'SCR-01'), `a Median Dice row that cannot open says why with run names, and stays on SCR-01: ${cannotOpen.join(' | ')}`);
+  check('V3R23', !texts(r).some((t) => /EXP-|DR-\d|INT-\d|section \d/.test(t)), 'with that line on the page there is still no experiment id or rule id');
+  // Responsive (device session r4): the notice is anchored to the screen, over the page, not at the end of the long page
+  // (a tap near the top showed nothing); touches pass through it, and it goes away by itself.
+  const notice = byTestId(r, 'blocked-notice');
+  const underScroll = (n) => { for (let p = n.parent; p; p = p.parent) if (p.type === 'ScrollView') return true; return false; };
+  check('RP-V3c', Boolean(notice) && !underScroll(notice) && flatStyle(notice.props.style).position === 'absolute'
+    && flatStyle(notice.props.style).bottom >= 0 && notice.props.accessibilityRole === 'alert' && notice.props.pointerEvents === 'none',
+  'SCR-01: "Cannot open" is a notice over the screen, outside the scrolled page, an alert that lets touches through');
+  {
+    const { Blocked, blockedNotice } = await imp('src/screens/v3-study/parts.js');
+    let done = 0;
+    let nr;
+    const shown = () => nr.root.findAll((n) => n.type === 'Text').map(textOf).join('|');
+    await act(async () => {
+      nr = TestRenderer.create(React.createElement(Blocked, { notice: blockedNotice('EXP-U-025, EXP-D-025 not available to compare'), onDone: () => { done += 1; }, ms: 40 }));
+    });
+    const before = shown();
+    await tick(150);
+    check('RP-V3c', before === 'Cannot open: UNet 25 %, DINOv2 25 % not available to compare' && done === 1,
+      `the notice names the runs, not their ids, and asks to be cleared after its time (${done} call)`);
+    await act(async () => { nr.update(React.createElement(Blocked, { notice: null, onDone: () => { done += 1; }, ms: 40 })); });
+    check('RP-V3c', shown() === '' && blockedNotice('x').n !== blockedNotice('x').n, 'no notice, nothing drawn; the same reason twice is a new notice');
+    await act(async () => { nr.unmount(); });
+  }
+  await press(r, 'Experiments');
   await tick(60);
   check('V3R2', onScreen(r, 'SCR-07') && has(r, /^Fixture$/), 'SCR-07 opened from SCR-01, under the Fixture indicator');
-  check('V3R2', has(r, /filled from the server's experiment list$/) && has(r, /^Comparisons \(server verdicts\)$/),
-    'SCR-07 draws its model: the matrix and the server verdicts');
+  check('V3R2', has(r, /^Experiments$/) && has(r, /^Comparisons$/) && has(r, /^Not listed by the server$/)
+    && !has(r, /filled from the server's experiment list|experiment\(s\) listed by the server/),
+  'SCR-07 draws its model: the experiment list and the comparisons, without the intro lines');
   // The generated list names one matrix experiment (EXP-D-PP, refused), so no
   // summary names a metric: no chip is offered, and the screen says why.
-  check('V3R2', has(r, /^The server's summaries name no metric yet - nothing to plot\.$/), 'no metric to pick, and it says so');
+  check('V3R2', has(r, /^The server's summaries name no metric yet - nothing to plot\.$/) && !byTestId(r, 'scr07-pick-metric'),
+    'no metric to pick, so no picker row, and it says so');
   await layout(r);
   await tick(30);
   check('V3R2', marks(r, 'Svg').length === 1, 'the strip plot is drawn, empty');
+  check('V3R2', has(r, /^No UNet vs DINOv2 pair is loaded here: both runs of a pair must be listed by the server\.$/),
+    'no pair is loaded, so the paired card says why instead of drawing');
+  check('V3R14', !texts(r).some((t) => /EXP-|\(server|N intended|COHORT level|metric mv1|\(dice\)|false_positives/.test(t))
+    && !has(r, /^What the metrics mean$/), 'no developer text on SCR-07: no experiment id, no "(server ...)", no N, no code names');
+  check('V3R17', sheetTexts(r, 'metric-sheet') === null, 'the metric definitions are not on the page');
+  await press(r, 'Metric definitions');
+  const defs = sheetTexts(r, 'metric-sheet') || [];
+  check('V3R17', defs.includes('Dice: overlap of prediction and reference, 0 to 1; higher is better')
+    && defs.some((d) => /^HD95: locked: /.test(d)) && !defs.some((d) => /\(dice\)|\(iou\)|false_positives|relative_volume_error/.test(d)),
+  'the "Metric definitions" sheet explains Dice, shows HD95 as locked and names no code');
+  await closeSheet(r, 'metric-sheet');
+  check('V3R17', sheetTexts(r, 'metric-sheet') === null, 'Close closes it');
+  await press(r, 'UNet 25 %');
+  const run = sheetTexts(r, 'experiment-details') || [];
+  check('V3R18', run.includes('Experiment EXP-U-025') && run.includes('not listed by the server'),
+    `an experiment row opens its details: id and status, ${run.slice(0, 3).join(' | ')}`);
+  await closeSheet(r, 'experiment-details');
   await act(async () => { r.unmount(); });
 }
 {
@@ -867,19 +960,333 @@ function noRunBackend() {
       React.createElement(ExperimentComparisonScreen, { runtime, nav, params: { experimentIds: ['EXP-U-100'] } })), nodeMock);
   });
   await tick(60);
-  await press(r, 'dice');
+  // It opens on Dice: the pick the screen used to wait for is already made.
+  check('V3R22', byTestId(r, 'scr07-pick-metric').props.accessibilityLabel === 'Metric: Dice' && !has(r, /^Pick a metric to see values.$/),
+    'SCR-07 opens with Dice selected, so there is nothing to press before the strip draws');
   await layout(r);
   await tick(30);
-  const dots = marks(r, 'Circle');
+  // The trend chart draws the same cases too, so only the strip's markers are counted.
+  const stripBox = r.root.findAll((n) => n.props && n.props.testID === 'strip-chart')[0];
+  const dots = stripBox ? stripBox.findAll((n) => n.type === 'Circle') : [];
   check('V3R3', dots.length === 4, `EXP-U-100 strip: ${dots.length} dots, one per successful case (4)`);
-  const strip = r.root.findAll((n) => n.type === 'Pressable')[0];
+  const strip = stripBox ? stripBox.findAll((n) => n.type === 'Pressable')[0] : null;
   if (strip && dots.length) {
     await act(async () => { strip.props.onPress({ nativeEvent: { locationX: dots[0].props.cx, locationY: dots[0].props.cy } }); });
   }
-  if (has(r, /^Open this case \(SCR-03\)$/)) await press(r, 'Open this case (SCR-03)');
+  if (has(r, /^Open this case$/)) await press(r, 'Open this case');
   const [screenId, p] = pushed[0] || [];
   check('V3R3', pushed.length === 1 && screenId === 'SCR-03' && p.caseId && p.runId && p.variant === 'RAW' && p.experimentId === 'EXP-U-100',
     `a tapped dot opens SCR-03 with case, run and variant: ${JSON.stringify(pushed[0] || null)}`);
+  // The experiment row opens its details, with every case and a link to each; a link closes the sheet and opens the case.
+  await press(r, 'UNet 100 %');
+  const sheet = sheetTexts(r, 'experiment-details') || [];
+  check('V3R18', sheet.includes('Experiment EXP-U-100') && sheet.some((t) => /^dice: median .* mean .* q1 .* q3 /.test(t))
+    && sheet.some((t) => /^N intended \d+ · N successful \d+$/.test(t)) && sheet.some((t) => /^CASE_\d{4} · plotted · 0\.\d{3}$/.test(t)),
+  'the details hold the id, median, mean, q1, q3, N and the cases');
+  const caseRow = r.root.findAll((n) => n.type === 'TouchableOpacity' && /^CASE_\d{4} · plotted/.test(textOf(n)))[0];
+  await act(async () => { caseRow.props.onPress(); });
+  check('V3R18', pushed.length === 2 && pushed[1][0] === 'SCR-03' && pushed[1][1].experimentId === 'EXP-U-100'
+    && sheetTexts(r, 'experiment-details') === null, `a case link in the details opens the case and closes the sheet: ${JSON.stringify(pushed[1] || null)}`);
+  await act(async () => { r.unmount(); });
+}
+
+// A comparison the server judged fair whose numbers are withheld (raw vs post-processed) says why on its row, in the
+// same place "Not compared" stands for the others, instead of showing its title alone.
+{
+  const runtime = createRuntime({ config: resolveConfig({ mode: 'fixture' }), contractJson, bundleJson });
+  const nav = { push: () => true, pop: () => true, replace: () => true, reset: () => true, canGoBack: true };
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(RuntimeProvider, { runtime },
+      React.createElement(ExperimentComparisonScreen, { runtime, nav, params: { experimentIds: ['EXP-U-100', 'EXP-D-100', 'EXP-D-PP'] } })), nodeMock);
+  });
+  await tick(60);
+  const rowTexts = (title) => {
+    const row = r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n).startsWith(title))[0];
+    return row ? { texts: row.findAll((x) => x.type === 'Text').map(textOf), label: row.props.accessibilityLabel } : null;
+  };
+  const ablation = rowTexts('DINOv2 100 % · raw vs post-processed');
+  const why = 'Raw and post-processed runs are not summarised together yet, so no difference is shown';
+  check('V3R24', ablation && JSON.stringify(ablation.texts) === JSON.stringify(['DINOv2 100 % · raw vs post-processed', why, 'Not shown']),
+    `a fair comparison with withheld numbers shows its title, why, and "Not shown": ${ablation ? ablation.texts.join(' | ') : 'no row'}`);
+  check('V3R24', ablation && ablation.label === `DINOv2 100 % · raw vs post-processed, Not shown, ${why}` && !/EXP-/.test(ablation.label),
+    'and a screen reader hears the same, with no experiment id');
+  const refused = rowTexts('UNet vs DINOv2 · 100 %');
+  check('V3R24', refused && JSON.stringify(refused.texts) === JSON.stringify(['UNet vs DINOv2 · 100 %', 'Not compared']),
+    `a pair that is not judged comparable keeps "Not compared" and gets no note: ${refused ? refused.texts.join(' | ') : 'no row'}`);
+  check('V3R13', shortPressables(r).length === 0, `SCR-07 with a note under a comparison title: every pressable with a declared height reaches 48 dp (${shortPressables(r).length} short)`);
+  await act(async () => { r.unmount(); });
+}
+
+// P2: what the About sheet no longer says (dataset version, server summary, capabilities, why a pair is not
+// compared, the exact lowest-Dice rule) is reported to the shell with nav.setContext({ details }), and the shell's
+// Details sheet draws it above "This screen". The recording nav stands in for the shell here.
+{
+  const StudyOverviewScreen = (await imp('src/screens/v3-study/StudyOverviewScreen.js')).default;
+  const runtime = createRuntime({ config: resolveConfig({ mode: 'fixture' }), contractJson, bundleJson });
+  const reports = [];
+  const nav = {
+    push: () => true, pop: () => true, replace: () => true, reset: () => true, canGoBack: false,
+    setContext: (c) => { reports.push(c); },
+  };
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(RuntimeProvider, { runtime },
+      React.createElement(StudyOverviewScreen, { runtime, nav, params: {} })), nodeMock);
+  });
+  await tick(60);
+  const sent = reports.filter((c) => c && c.details && c.details.length).pop();
+  const section = (title) => (sent ? sent.details.find((d) => d.title === title) : null);
+  const linesOf = (title) => (section(title) ? [...section(title).lines] : []);
+  check('V3R21', linesOf('Server details').includes('Dataset: fixture dataset · version fixture (DATASET_FIXTURE)')
+    && linesOf('Server details').some((l) => /^experiment summary/.test(l)),
+  `SCR-01 reports the dataset version and the server summary to the Details sheet: ${linesOf('Server details').join(' | ')}`);
+  check('V3R21', linesOf('Median Dice pairs').includes('25 % data: EXP-U-025, EXP-D-025 not available to compare'),
+    'SCR-01 reports why a pair is not compared (it names the runs by id)');
+  check('V3R21', linesOf('Lowest-Dice lists').some((l) => /lowest case-level 3D Dice/.test(l) && /case_id/.test(l)),
+    'SCR-01 reports the exact lowest-Dice rule, tie-break included');
+  // Responsive (device session r5): at font scale 1.3 the id in the lowest-Dice list was cut to "CASE_00..." (a fixed 88 dp box for a 97 dp
+  // id), "Not compared" lost the tail of its "p" (a fixed 16 dp track for a 20 dp line), and at 320 dp "0 to 1, higher is better" touched the
+  // UNet key (one line for two things that do not fit it).
+  {
+    const hostBox = (n) => { let p = n.parent; while (p && typeof p.type !== 'string') p = p.parent; return p; };
+    const notCompared = r.root.findAll((n) => n.type === 'Text' && textOf(n) === 'Not compared');
+    const track = notCompared.length ? flatStyle(hostBox(notCompared[0]).props.style) : {};
+    const line = r.root.findAll((n) => n.type === 'View' && flatStyle(n.props.style).height === 1 && flatStyle(n.props.style).top === '50%')[0];
+    check('RP-V3f', notCompared.length === 3 && notCompared.every((n) => n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP)
+      && track.minHeight === 16 && track.height === undefined && Boolean(line),
+    'SCR-01 "Not compared": one line, capped at font scale 1.15, in a track with a minHeight (a fixed 16 dp cut the tail of the "p"), the line placed from the middle');
+    const legendNote = r.root.findAll((n) => n.type === 'Text' && textOf(n) === '0 to 1, higher is better')[0];
+    const legendRow = flatStyle(hostBox(legendNote).props.style);
+    const keys = r.root.findAll((n) => n.type === 'View' && n.props.accessibilityLabel === 'Legend: UNet is a circle, DINOv2 is a triangle')[0];
+    check('RP-V3g', legendRow.flexWrap === 'wrap' && legendRow.columnGap >= 12 && flatStyle(keys.props.style).marginLeft === 'auto',
+      'SCR-01 legend: the note and the two family keys wrap, 12 dp apart when they share a line, the keys at the right of their line');
+  }
+  await act(async () => { r.unmount(); });
+  check('V3R21', reports[reports.length - 1] === null, 'leaving the screen clears what it reported');
+}
+
+// SCR-07 paired view over a typed server that answers each run with its own rows (test/_v3_server.mjs; the
+// fixture serves one set of rows for every run). COMPARABLE draws one dot per paired case and a tapped dot opens
+// either run; NOT COMPARABLE and a run with no rows draw no chart and say why.
+const { SIX_RUNS, v3Transport } = await imp('test/_v3_server.mjs');
+const { createClient } = await imp('src/api/client.mjs');
+const inside = (r, testID, type) => {
+  const box = r.root.findAll((n) => n.props && n.props.testID === testID)[0];
+  return box ? box.findAll((n) => n.type === type) : [];
+};
+async function mountTypedPair(options, params = { experimentIds: ['EXP-U-025', 'EXP-D-025'] }) {
+  const base = createRuntime({ config: resolveConfig({ mode: 'fixture' }), contractJson, bundleJson });
+  const runtime = { ...base, client: createClient(base.contract, v3Transport(contractJson, base.bundle, options)) };
+  const pushed = [];
+  const reports = [];
+  const nav = {
+    push: (id, p) => { pushed.push([id, p]); return true; }, pop: () => true, replace: () => true, reset: () => true, canGoBack: true,
+    setContext: (c) => { reports.push(c); },
+  };
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(RuntimeProvider, { runtime },
+      React.createElement(ExperimentComparisonScreen, { runtime, nav, params })), nodeMock);
+  });
+  await tick(60);
+  await layout(r);
+  await tick(30);
+  return { r, pushed, reports };
+}
+// P8 and the default metric: one picker row ("Metric  Dice") instead of a strip of buttons that ran off the screen,
+// the same row and sheet SCR-01 uses for its experiment; the page opens on Dice, so every experiment row has a value.
+{
+  const { r } = await mountTypedPair({});
+  const pick = byTestId(r, 'scr07-pick-metric');
+  check('V3R22', pick && pick.props.accessibilityLabel === 'Metric: Dice' && has(r, /^Metric$/) && has(r, /^Dice$/),
+    'the metric row reads "Metric", "Dice" and opens on Dice');
+  check('V3R22', has(r, /^Dice · median$/) && texts(r).includes('0.655') && texts(r).includes('0.685') && !has(r, /^Pick a metric to see values\.$/),
+    'with Dice (the median) selected the experiment rows show their values, not "Pick a metric to see values"');
+  check('V3R22', !r.root.findAll((n) => n.type === 'TouchableOpacity' && ['IoU', 'False positives'].includes(textOf(n))).length
+    && !r.root.findAll((n) => n.type === 'ScrollView' && n.props.horizontal).length,
+  'no sideways-scrolling strip of metric buttons on the page');
+  check('V3R13', shortPressables(r).length === 0 && pick.props.style && flatStyle(pick.props.style).minHeight >= 48,
+    'the metric row is at least 48 dp high');
+  check('V3R22', sheetTexts(r, 'scr07-metric-sheet') === null, 'the metric sheet is closed until asked for');
+  await act(async () => { pick.props.onPress(); });
+  const metricModal = () => r.root.findAll((n) => n.type === 'Modal').find((m) => m.findAll((x) => x.props && x.props.testID === 'scr07-metric-sheet').length > 0);
+  const option = (label) => (metricModal() ? metricModal().findAll((n) => n.type === 'TouchableOpacity' && textOf(n) === label)[0] : null);
+  const listed = (sheetTexts(r, 'scr07-metric-sheet') || []).filter((t) => t !== 'Metric');
+  check('V3R22', ['Dice', 'IoU', 'False positives', 'False negatives', 'Relative volume error'].every((m) => listed.includes(m))
+    && !listed.some((t) => /_/.test(t)) && option('Dice').props.accessibilityState.selected === true && option('IoU').props.accessibilityState.selected === false,
+  `the sheet lists the server's metrics by name, Dice marked as the current one: ${listed.join(' | ')}`);
+  await act(async () => { option('IoU').props.onPress(); });
+  check('V3R22', sheetTexts(r, 'scr07-metric-sheet') === null && byTestId(r, 'scr07-pick-metric').props.accessibilityLabel === 'Metric: IoU'
+    && has(r, /^IoU · median$/), 'picking IoU closes the sheet and the row, and the page, say IoU');
+  await act(async () => { byTestId(r, 'scr07-pick-metric').props.onPress(); });
+  check('V3R22', option('IoU').props.accessibilityState.selected === true && option('Dice').props.accessibilityState.selected === false,
+    'the sheet marks IoU as the current metric');
+  await act(async () => { option('Dice').props.onPress(); });
+  check('V3R22', byTestId(r, 'scr07-pick-metric').props.accessibilityLabel === 'Metric: Dice' && texts(r).includes('0.655'),
+    'and Dice brings the values back');
+  await act(async () => { r.unmount(); });
+}
+{
+  const { r, pushed, reports } = await mountTypedPair({});
+  // P2: SCR-07's run context (ids, N, cohort level, metric version) is reported for the Details sheet, not drawn in About.
+  const runLines = (reports.filter((c) => c && c.details && c.details.length).pop() || { details: [] }).details
+    .filter((d) => d.title === 'Run details').flatMap((d) => [...d.lines]);
+  check('V3R21', runLines.some((l) => /^EXP-U-025 · model /.test(l) && /N intended/.test(l)) && runLines.some((l) => /^Comparing /.test(l)),
+    `SCR-07 reports the runs' context to the Details sheet: ${runLines.length} lines`);
+  await press(r, 'About this data');
+  const about7 = sheetTexts(r, 'about-data') || [];
+  check('V3R21', about7.length > 0 && about7.some((t) => /LASC 2018/.test(t))
+    && !about7.some((t) => /sha256|EXP-|N intended|COHORT|metric mv1|case_id|Run details/i.test(t)),
+  'the About sheet of SCR-07 is plain language too: no experiment ids, N, cohort level or metric version');
+  await closeSheet(r, 'about-data');
+  const dots = inside(r, 'paired-RQ-A-025', 'Circle');
+  check('V3R4', dots.length === 4 && has(r, /^DINOv2 25 % − UNet 25 % · 4 cases · median \+0\.065$/)
+    && has(r, /^1 case without a value in both runs is not drawn$/),
+  `COMPARABLE pair: ${dots.length} paired dots (4), a one-line caption with the median difference, and the case not drawn`);
+  check('V3R13', shortPressables(r).length === 0, `SCR-07: every pressable with a declared height reaches 48 dp (${shortPressables(r).length} short)`);
+  check('V3R14', !texts(r).some((t) => /EXP-|\(server|N intended|COHORT level|metric mv1|FINAL_HOLDOUT|\(dice\)/.test(t))
+    && has(r, /^Metric$/) && !has(r, /^Statistic$/) && !has(r, /^Nothing is pre-selected/),
+  'no developer text on SCR-07 with data: no experiment id, no "(server ...)", no N, no cohort level or metric version');
+  // Responsive (device session r4): a number is one line in a cell wide enough for its digits at font scale 1.3 (0.57 em a
+  // digit or a sign, 0.28 em a full stop), never a fixed width; the app bar's title is short enough for 320 dp.
+  const valueEm = (text) => [...text].reduce((w, c) => w + (c === '.' ? 0.28 : 0.57), 0);
+  const numberCells = r.root.findAll((n) => n.type === 'Text' && /^[+−-]?\d\.\d{3}$/.test(textOf(n)));
+  check('RP-V3b', numberCells.length >= 3 && numberCells.every((n) => {
+    const st = flatStyle(n.props.style);
+    return n.props.numberOfLines === 1 && typeof st.width !== 'number' && st.minWidth >= Math.ceil(valueEm(textOf(n)) * st.fontSize * 1.3);
+  }), `SCR-07: ${numberCells.length} numbers (medians and differences), each one line in a cell of at least its digits at 1.3x, no fixed width`);
+  check('RP-V3b', reports.some((c) => c && c.title === 'Experiments'), 'SCR-07 reports a short app bar title ("Experiments"): "Experiment Comparison" was cut at 320 dp');
+  // Comparisons: one row per pair with the median difference as its value; the rest is in a sheet.
+  check('V3R19', texts(r).includes('UNet vs DINOv2 · 25 %') && texts(r).includes('+0.030'), 'the comparison row says "UNet vs DINOv2 · 25 %" and "+0.030"');
+  await press(r, 'UNet vs DINOv2 · 25 %');
+  const cmp = sheetTexts(r, 'comparison-details') || [];
+  check('V3R19', cmp.includes('comparable (server verdict)') && cmp.includes('common population 5 cases')
+    && cmp.some((c) => /^median dice: EXP-D-025 0\.685 vs EXP-U-025 0\.655, difference \+0\.030/.test(c)),
+  `the comparison details hold the verdict, the population and both medians: ${cmp.join(' | ')}`);
+  await closeSheet(r, 'comparison-details');
+  check('V3R19', sheetTexts(r, 'comparison-details') === null, 'Close closes it');
+  await press(r, 'UNet 25 %');
+  const exp = sheetTexts(r, 'experiment-details') || [];
+  check('V3R18', exp.includes('Experiment EXP-U-025') && exp.some((e) => /^comparable with EXP-D-025/.test(e)),
+    'the experiment details hold the id and the verdicts that involve the run');
+  await closeSheet(r, 'experiment-details');
+  check('V3R4', inside(r, 'strip-chart', 'Circle').length === 4 && inside(r, 'strip-chart', 'Path').length === 4,
+    'the strip draws UNet as 4 circles and DINOv2 as 4 triangles');
+  const chart = inside(r, 'paired-RQ-A-025', 'Pressable')[0];
+  if (chart && dots.length) {
+    await act(async () => { chart.props.onPress({ nativeEvent: { locationX: dots[0].props.cx, locationY: dots[0].props.cy } }); });
+  }
+  check('V3R4', has(r, /^CASE_0003: UNet 25 % 0\.610, DINOv2 25 % 0\.580, difference -0\.030$/),
+    'the leftmost dot is the lowest difference, and a tap names its case and both values');
+  if (has(r, /^Open in DINOv2 25 %$/)) await press(r, 'Open in DINOv2 25 %');
+  const [screenId, p] = pushed[0] || [];
+  check('V3R4', pushed.length === 1 && screenId === 'SCR-03' && p.caseId === 'CASE_0003' && p.runId === 'RUN_D025_0003'
+    && p.variant === 'RAW' && p.experimentId === 'EXP-D-025', `"Open in DINOv2 25 %" opens that run: ${JSON.stringify(pushed[0] || null)}`);
+  await act(async () => { r.unmount(); });
+}
+{
+  const { r } = await mountTypedPair({ compare: 'not_comparable' });
+  check('V3R5', inside(r, 'scr07-paired', 'Svg').length === 0
+    && has(r, /^Not shown: the server says these runs are not comparable: /), 'NOT COMPARABLE: no paired chart, the server\'s reason');
+  await act(async () => { r.unmount(); });
+}
+{
+  const { r } = await mountTypedPair({ noRows: ['EXP-D-025'] });
+  check('V3R6', inside(r, 'scr07-paired', 'Svg').length === 0
+    && has(r, /^Not shown: DINOv2 25 % has no per-case dice value: no per-case result yet$/), 'a run with no rows: no chart, and why (the run by name)');
+  await act(async () => { r.unmount(); });
+}
+// The trend chart over all six RAW runs: per run 4 cases, a q1-q3 bar and a median tick; a line and band per
+// family only under COMPARABLE, DINOv2's line dashed.
+{
+  const { r } = await mountTypedPair({ dice: SIX_RUNS }, {});
+  const paths = inside(r, 'trend-chart', 'Path');
+  const lines = paths.filter((n) => n.props.fill === 'none');
+  check('V3R7', inside(r, 'trend-chart', 'Rect').length === 6 && inside(r, 'trend-chart', 'Circle').length === 12
+    && paths.length === 12 + 4 && lines.length === 2 && lines.filter((n) => n.props.strokeDasharray === '6 4').length === 1,
+    `COMPARABLE trend: 6 q1-q3 bars, 12 UNet circles, 12 DINOv2 triangles, 2 bands and 2 lines (one dashed): paths ${paths.length}`);
+  check('V3R7', texts(r).includes('UNet 25 → 50 → 100 %') && !texts(r).includes('Not joined'), 'a trend row per family, nothing extra while the runs are joined');
+  await press(r, 'UNet 25 → 50 → 100 %');
+  check('V3R7', (sheetTexts(r, 'trend-details') || []).includes('UNet: joined - the server judged the three runs comparable'),
+    'the join is explained in the trend details');
+  await closeSheet(r, 'trend-details');
+  // The three UNet vs DINOv2 pairs each get a paired chart.
+  check('V3R7', ['RQ-A-025', 'RQ-A-050', 'RQ-A-100'].every((id) => inside(r, `paired-${id}`, 'Circle').length === 4),
+    'all three pairs are comparable: three paired charts of 4 cases');
+  await act(async () => { r.unmount(); });
+}
+{
+  const { r } = await mountTypedPair({ dice: SIX_RUNS, compare: 'not_comparable' }, {});
+  const lines = inside(r, 'trend-chart', 'Path').filter((n) => n.props.fill === 'none' || n.props.fillOpacity === 0.12);
+  check('V3R8', lines.length === 0 && inside(r, 'trend-chart', 'Rect').length === 6 && texts(r).filter((x) => x === 'Not joined').length === 2,
+    'NOT COMPARABLE trend: bars and cases per run, no line or band, and "Not joined" on each row');
+  await press(r, 'UNet 25 → 50 → 100 %');
+  check('V3R8', (sheetTexts(r, 'trend-details') || []).some((x) => /^UNet: not joined - /.test(x)), 'and the reason is in the trend details');
+  await closeSheet(r, 'trend-details');
+  await act(async () => { r.unmount(); });
+}
+// SCR-01 over the same typed server: comparable median Dice under a "Comparable" chip, and the lowest-Dice cases
+// as bars that open their case.
+{
+  const StudyOverviewScreen = (await imp('src/screens/v3-study/StudyOverviewScreen.js')).default;
+  const base = createRuntime({ config: resolveConfig({ mode: 'fixture' }), contractJson, bundleJson });
+  const runtime = { ...base, client: createClient(base.contract, v3Transport(contractJson, base.bundle, { dice: SIX_RUNS })) };
+  const pushed = [];
+  const nav = { push: (id, p) => { pushed.push([id, p]); return true; }, pop: () => true, replace: () => true, reset: () => true, canGoBack: false };
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(RuntimeProvider, { runtime },
+      React.createElement(StudyOverviewScreen, { runtime, nav, params: {} })), nodeMock);
+  });
+  await tick(60);
+  check('V3R10', has(r, /^3 of 3 comparable$/) && texts(r).filter((t) => /^0\.\d{3} · 0\.\d{3}$/.test(t)).length === 3
+    && has(r, /^0\.655 · 0\.685$/) && !has(r, /^Not compared$/),
+  `median Dice rows: three comparable pairs, both medians (UNet first): ${texts(r).filter((t) => /comparable$|^0\.\d{3} · /.test(t)).join(' | ')}`);
+  // Per pair: a ring and a shape for each family, so four small drawings.
+  check('V3R10', inside(r, 'scr01-dice', 'Svg').length === 12 && inside(r, 'scr01-dice', 'Circle').length === 6
+    && inside(r, 'scr01-dice', 'Path').length === 6, 'each comparable pair draws a UNet circle and a DINOv2 triangle on its track');
+  // Responsive (device session r4): a row label and a value are one line and stop growing at the label cap, the label
+  // column holds "100 % data" at that cap (4.9 em in Roboto Medium, 5.1 here: 5.1 x 14 sp x 1.15 = 83 dp), and a section's
+  // caption wraps under its overline instead of running off the edge ("0 of 3 comparable" cut to "compara").
+  const hostOf = (n) => { let p = n.parent; while (p && typeof p.type !== 'string') p = p.parent; return p; };
+  const diceTexts = r.root.findAll((n) => n.props && n.props.testID === 'scr01-dice')[0].findAll((n) => n.type === 'Text');
+  const rowLabels = diceTexts.filter((n) => /^(25|50|100) % data$/.test(textOf(n)));
+  const rowValues = diceTexts.filter((n) => /^0\.\d{3} · 0\.\d{3}$/.test(textOf(n)));
+  const captionRow = hostOf(r.root.findAll((n) => n.type === 'Text' && textOf(n) === '3 of 3 comparable')[0]);
+  check('RP-V3a', rowLabels.length === 3 && rowValues.length === 3
+    && [...rowLabels, ...rowValues].every((n) => n.props.numberOfLines === 1 && n.props.maxFontSizeMultiplier === LABEL_FONT_CAP)
+    && rowLabels.every((n) => flatStyle(n.props.style).width >= Math.ceil(5.1 * 14 * LABEL_FONT_CAP))
+    && rowValues.every((n) => flatStyle(n.props.style).width >= Math.ceil(4.8 * 14 * LABEL_FONT_CAP))
+    && flatStyle(captionRow.props.style).flexWrap === 'wrap',
+  'SCR-01: the row labels and values are one line, capped at font scale 1.15, in columns wide enough for that; the section caption can wrap');
+  const label = (n) => (typeof n.props.accessibilityLabel === 'string' ? n.props.accessibilityLabel : '');
+  const caseRows = () => r.root.findAll((n) => n.type === 'TouchableOpacity' && /^CASE_\d{4}, dice /.test(label(n)));
+  const bars = caseRows();
+  // One lowest-Dice list: DINOv2 at the largest fraction that has one.
+  check('V3R20', has(r, /^Lowest Dice · DINOv2 100 %$/) && texts(r).filter((x) => /^Lowest Dice · /.test(x)).length === 1
+    && bars.length === 3 && label(bars[0]) === 'CASE_0005, dice 0.660', `one list, DINOv2 100 %: ${bars.length} rows, first ${bars[0] ? label(bars[0]) : '-'}`);
+  check('V3R20', has(r, /^Experiment$/) && has(r, /^DINOv2 100 %$/), 'a compact picker names the experiment of the list');
+  // Responsive (device session r5): the id in the lowest-Dice list was cut to "CASE_00..." at font scale 1.3 (a fixed 88 dp box for a 97 dp id).
+  {
+    const idTexts = r.root.findAll((n) => n.type === 'Text' && /^CASE_\d{4}$/.test(textOf(n)) && /^TouchableOpacity$/.test(String((() => { let p = n.parent; while (p && p.type !== 'TouchableOpacity') p = p.parent; return p ? p.type : ''; })())));
+    const boxOf = (n) => { let p = n.parent; while (p && typeof p.type !== 'string') p = p.parent; return flatStyle(p.props.style); };
+    check('RP-V3e', idTexts.length === 3 && idTexts.every((n) => n.props.numberOfLines === 1 && boxOf(n).minWidth === 88 && boxOf(n).width === undefined && boxOf(n).flexShrink === 0),
+      `SCR-01 lowest-Dice ids (${idTexts.map(textOf).join(', ')}): one line, in a box with a minWidth of 88 dp and no fixed width, never shrunk`);
+  }
+  check('V3R13', shortPressables(r).length === 0, `SCR-01: every pressable with a declared height reaches 48 dp (${shortPressables(r).length} short)`);
+  check('V3R20', sheetTexts(r, 'scr01-picker-sheet') === null, 'the picker sheet is closed until asked for');
+  await press(r, 'Experiment');
+  const options = sheetTexts(r, 'scr01-picker-sheet') || [];
+  check('V3R20', ['UNet 25 %', 'UNet 50 %', 'UNet 100 %', 'DINOv2 25 %', 'DINOv2 50 %', 'DINOv2 100 %'].every((o) => options.includes(o)),
+    `the picker lists the experiments of the server: ${options.join(' | ')}`);
+  await press(r, 'UNet 25 %');
+  check('V3R20', sheetTexts(r, 'scr01-picker-sheet') === null && has(r, /^Lowest Dice · UNet 25 %$/) && caseRows().length === 3
+    && label(caseRows()[0]) === 'CASE_0005, dice 0.400', 'picking UNet 25 % closes the sheet and swaps the list');
+  const picked = caseRows();
+  if (picked.length) await act(async () => { picked[0].props.onPress(); });
+  check('V3R10', pushed.length === 1 && pushed[0][0] === 'SCR-03' && pushed[0][1].runId === 'RUN_U025_0005',
+    `a bar opens its case in its run: ${JSON.stringify(pushed[0] || null)}`);
   await act(async () => { r.unmount(); });
 }
 
@@ -2276,16 +2683,18 @@ function reviewBackend({ seedVersion = false } = {}) {
   await act(async () => { rx.unmount(); });
 }
 
-// ---- 11. SCR-05 3D Inspector: H6 and H7 on the live runtime, WebView mocked (V2) --------------------------
-// What a PASS means: the screen asks for the mesh references and bytes the way the contract says, verifies the bytes
-// against the id (DR-021 rule 1), hands the viewer only verified, grid-matching artifacts, shows loading /
-// unavailable (with the API's reason) / error / success, and turns a pick message into "slice n / total" and an
-// "Open in 2D" push to SCR-03 with returnParams. It does NOT mean the surface is drawn or that a tap lands on a face:
-// the viewer script is exercised in test/v2_viewer.test.mjs, the pixels and the frame rate are the owner's device tests.
+// ---- 11. SCR-05 3D Inspector (viewer chrome): H6 and H7 on the live runtime, WebView mocked (V2) ----------------
+// What a PASS means: the screen asks for the mesh and error references and bytes the way the contract says, verifies
+// the bytes against the id (DR-021 rule 1), hands the viewer only verified, grid-matching artifacts and markers of the
+// surface on screen, shows loading / unavailable (with the API's reason) / error / success, and turns a pick or a
+// marker message into "slice n / total" or "FN, slices a-b" and an "Open in 2D" push to SCR-03 with returnParams.
+// It does NOT mean the surface is drawn or that a tap lands on a face or a marker: the viewer script is exercised in
+// test/v2_viewer.test.mjs, the pixels and the frame rate are the owner's device tests.
 {
   const Inspector3DScreen = (await imp('src/screens/v2-3d/Inspector3DScreen.js')).default;
+  const { VIEWER_HTML } = await imp('src/screens/v2-3d/viewerHtml.mjs');
   const { sent } = await imp('test/render/mocks/webview.mjs');
-  const { boxMesh, encodeMesh } = await imp('test/_v2mesh.mjs');
+  const { boxMesh, encodeErrors, encodeMesh, ERROR_COMPONENTS } = await imp('test/_v2mesh.mjs');
   const sum = (b) => createHash('sha256').update(b).digest('hex');
   const SHAPE = [576, 576, 88];
   const predBytes = encodeMesh(boxMesh(SHAPE, [100, 100, 10], [300, 300, 12]));
@@ -2293,10 +2702,19 @@ function reviewBackend({ seedVersion = false } = {}) {
   const procBytes = encodeMesh(boxMesh(SHAPE, [105, 105, 10], [295, 295, 12]));
   const IDS = { ART_RAW: predBytes, MASK_CASE_0061: gtBytes, ART_PROC: procBytes };
   const MESH_ID = (b) => `MESH_${sum(b)}`;
+  const errBytes = encodeErrors({ shape: SHAPE, surface: MESH_ID(predBytes), components: ERROR_COMPONENTS });
+  const otherSurfaceErrBytes = encodeErrors({ shape: SHAPE, surface: MESH_ID(gtBytes), components: ERROR_COMPONENTS });
+  // Six regions with three of them small (0.5 % of the largest, 6,000 voxels, is 30: 31 stays, 29, 5 and 2 do not).
+  const region = (id, voxels, at) => ({ id, class: id.slice(0, 2), voxel_count: voxels, slice_range: [at[2], at[2]], marker_voxel: at });
+  const MANY_COMPONENTS = [
+    region('FN_0001', 6000, [150, 150, 11]), region('FN_0002', 2, [280, 280, 15]),
+    region('FP_0001', 800, [200, 120, 10]), region('FP_0002', 31, [250, 250, 12]), region('FP_0003', 29, [260, 260, 13]), region('FP_0004', 5, [270, 270, 14]),
+  ];
+  const manyErrBytes = encodeErrors({ shape: SHAPE, surface: MESH_ID(predBytes), components: MANY_COMPONENTS });
 
   // The base fake already serves case_get, the JSON of the MRI / GT / prediction slices and their PNGs. This one adds
   // what SCR-05 asks for: run ids, reconstruction_get, the ground-truth mask id and the mesh bytes.
-  function meshBackend({ caseMode = 'EVALUATION', processed = false, missing = [], tamper = [], reconstructionStatus = null, listFail = false } = {}) {
+  function meshBackend({ caseMode = 'EVALUATION', processed = false, missing = [], tamper = [], reconstructionStatus = null, listFail = false, errors = 'ok', experimentId = null } = {}) {
     const base = fakeBackend({ caseMode });
     const requests = [];
     const gen = (id) => ({ ...bundleJson.scenarios[id].default.response.data });
@@ -2310,7 +2728,8 @@ function reviewBackend({ seedVersion = false } = {}) {
       let m;
       if ((m = /^\/api\/v1\/analysis-runs\/([^/?]+)$/.exec(path))) {
         return json(200, { ...gen('analysis_run_get'), run_id: m[1], case_id: 'CASE_0061', status: 'SUCCEEDED', raw_prediction_artifact_id: 'ART_RAW',
-          processed_prediction_artifact_id: processed ? 'ART_PROC' : null, reconstruction_ids: [MESH_ID(predBytes)] });
+          processed_prediction_artifact_id: processed ? 'ART_PROC' : null, reconstruction_ids: [MESH_ID(predBytes)],
+          ...(experimentId ? { experiment_id: experimentId } : {}) });
       }
       if ((m = /^\/api\/v1\/analysis-runs\/([^/?]+)\/reconstruction\?source_mask_id=([^&]+)$/.exec(path))) {
         const mask = decodeURIComponent(m[2]);
@@ -2319,6 +2738,19 @@ function reviewBackend({ seedVersion = false } = {}) {
         const kind = mask === 'ART_RAW' ? 'RAW_PREDICTION' : mask === 'ART_PROC' ? 'PROCESSED_PREDICTION' : 'GROUND_TRUTH';
         return json(200, { ...gen('reconstruction_get'), mesh_artifact_id: MESH_ID(IDS[mask]), source_mask_id: mask, source_mask_kind: kind,
           reconstruction_version: `dr008c-L0/v1 sha256:${'0'.repeat(64)}` });
+      }
+      if ((m = /^\/api\/v1\/analysis-runs\/([^/?]+)\/error-reconstruction\?prediction_variant=(RAW|PROCESSED)$/.exec(path))) {
+        if (errors === 'missing') return json(404, { error: { code: 'ARTIFACT_NOT_FOUND', message: 'no error geometry for this prediction' } });
+        const bytes = errors === 'other-surface' ? otherSurfaceErrBytes : errors === 'many' ? manyErrBytes : errBytes;
+        return json(200, { ...gen('error_reconstruction_get'), error_mesh_artifact_id: `ERRGEOM_${sum(bytes)}`, reference_mask_id: 'MASK_CASE_0061',
+          prediction_mask_id: m[2] === 'RAW' ? 'ART_RAW' : 'ART_PROC', prediction_variant: m[2] });
+      }
+      if ((m = /^\/api\/v1\/artifacts\/([0-9a-f]{64})\.json$/.exec(path))) {
+        const bytes = [errBytes, otherSurfaceErrBytes, manyErrBytes].find((b) => sum(b) === m[1]);
+        if (!bytes) return json(404, { error: { code: 'ARTIFACT_NOT_FOUND', message: 'x' } });
+        const served = errors === 'tamper' ? Uint8Array.from(bytes, (v, i) => (i === 3 ? v ^ 1 : v)) : bytes;
+        return { status: 200, headers: { get: (k) => ({ 'content-type': 'application/json', etag: `"sha256:${m[1]}"` })[k.toLowerCase()] ?? null },
+          arrayBuffer: async () => served.buffer.slice(served.byteOffset, served.byteOffset + served.byteLength) };
       }
       if ((m = /^\/api\/v1\/artifacts\/([0-9a-f]{64})\.cmesh$/.exec(path))) {
         const mask = Object.keys(IDS).find((k) => sum(IDS[k]) === m[1]);
@@ -2339,10 +2771,16 @@ function reviewBackend({ seedVersion = false } = {}) {
   }
 
   const nodeMocks = { createNodeMock: () => ({ postMessage() {} }) };
+  let lastMounted = null;
   const mount = async (backend, params, { nav = null } = {}) => {
     const runtime = liveRuntime(backend.fetchImpl);
-    const recorded = { pushes: [], pops: 0 };
-    const nv = nav || { push: (...a) => { recorded.pushes.push(a); return true; }, pop: () => { recorded.pops += 1; return true; }, replace: () => true, reset: () => true, canGoBack: true };
+    const recorded = { pushes: [], pops: 0, contexts: [] };
+    lastMounted = recorded;
+    const nv = nav || {
+      push: (...a) => { recorded.pushes.push(a); return true; }, pop: () => { recorded.pops += 1; return true; }, replace: () => true, reset: () => true, canGoBack: true,
+      // what the shell's app bar and Details sheet would show: the screen reports it with nav.setContext
+      setContext: (c) => { recorded.contexts.push(c); },
+    };
     sent.length = 0;
     let r;
     await act(async () => {
@@ -2356,9 +2794,25 @@ function reviewBackend({ seedVersion = false } = {}) {
   const fromViewer = async (r, message) => { await act(async () => { web(r).props.onMessage({ nativeEvent: { data: JSON.stringify(message) } }); }); await tick(20); };
   const sentJson = () => sent.map((m) => JSON.parse(m));
   const entry = (r, label) => r.root.findAll((n) => n.type === 'TouchableOpacity' && textOf(n).startsWith(label))[0];
+  const byA11y = (r, label) => r.root.findAll((n) => n.type === 'TouchableOpacity' && n.props.accessibilityLabel === label)[0];
+  const tap = async (node) => { await act(async () => { node.props.onPress(); }); await tick(20); };
+  const lastSent = (type) => sentJson().filter((m) => m.type === type).pop();
   const P = { caseId: 'CASE_0061', runId: 'RUN_A', variant: 'RAW', sliceIndex: 44 };
 
-  // 10a. success: references, verified bytes, the viewer's handshake, layers, the band
+  // What the screen last reported to the shell: the app bar's title and subtitle, and the Details sections.
+  const reported = (rec = lastMounted) => rec.contexts.filter(Boolean).pop() || {};
+  const detailLines = (rec = lastMounted) => (reported(rec).details || []).flatMap((sec) => sec.lines);
+  const hasDetail = (re, rec = lastMounted) => detailLines(rec).some((l) => re.test(l));
+  const isOpen2D = (r) => entry(r, 'Open in 2D');
+  // A control's touch target in dp: its own size plus the hitSlop around it (the minimum is 48, spec 10 / MIN_TOUCH).
+  const hitSize = (n) => {
+    const st = Object.assign({}, ...[n.props.style].flat(3).filter(Boolean));
+    const slop = n.props.hitSlop || {};
+    return [(st.width || st.minWidth || ((st.paddingHorizontal || 0) * 2 + 16)) + (slop.left || 0) + (slop.right || 0),
+      (st.height || st.minHeight || 0) + (slop.top || 0) + (slop.bottom || 0)];
+  };
+
+  // 10a. success: references, verified bytes, the viewer's handshake, the bottom panel, the Details sheet
   {
     const backend = meshBackend();
     const { r } = await mount(backend, P);
@@ -2366,63 +2820,298 @@ function reviewBackend({ seedVersion = false } = {}) {
     check('V2R1', paths.some((p) => p === '/api/v1/analysis-runs/RUN_A/reconstruction?source_mask_id=ART_RAW'), 'the prediction mesh is asked for by the RUN\'s own RAW mask id');
     check('V2R1', paths.some((p) => p === '/api/v1/analysis-runs/RUN_A/reconstruction?source_mask_id=MASK_CASE_0061'), 'the ground-truth mesh by the id the server stated on a ground-truth slice');
     check('V2R1', paths.includes(`/api/v1/artifacts/${sum(predBytes)}.cmesh`) && paths.includes(`/api/v1/artifacts/${sum(gtBytes)}.cmesh`), 'both meshes come from the content route named by their ids');
-    check('V2R1', !paths.some((p) => p.includes('error-reconstruction')), 'no error mesh is requested (DR-005 open: nothing fabricated)');
-    check('V2R1', web(r) && has(r, /Run RUN_A · prediction RAW · L0 surface \(undecimated\)/) && has(r, /CASE_0061/), 'WebView mounted; run and variant always visible');
+    check('V2R1', paths.includes('/api/v1/analysis-runs/RUN_A/error-reconstruction?prediction_variant=RAW') && paths.includes(`/api/v1/artifacts/${sum(errBytes)}.json`),
+      'the error geometry is asked for by run and variant, and its bytes come from the content route named by its id');
+    check('V2R1', web(r) && has(r, /^Prediction · Raw$/) && has(r, /^Evaluation$/) && has(r, /^Slice 45 \/ 88$/),
+      `WebView mounted; the panel says which prediction and the slice as "n / total": ${texts(r).filter((t) => /^(Prediction|Slice|Evaluation)/.test(t)).join(' | ')}`);
+    check('V2R1', !has(r, /RUN_A|CASE_0061|MESH_|ERRGEOM_|sha256|L0 surface|undecimated|triangles|vertices|SCR-0|z = /),
+      'no id, checksum, mesh size, screen id or z index on the main surface');
     check('V2R2', sent.length === 0, 'nothing is sent before the viewer says it is ready');
+    check('V2R3', has(r, /^LOADING$/) && has(r, /Loading the 3D surface/), 'before the viewer reports the surface the screen says it is loading');
     await fromViewer(r, { type: 'ready' });
     const out = sentJson();
     const meshMsgs = out.filter((m) => m.type === 'mesh');
     check('V2R2', meshMsgs.length === 2 && meshMsgs.find((m) => m.role === 'prediction').b64 === Buffer.from(predBytes).toString('base64')
       && meshMsgs.find((m) => m.role === 'groundTruth').b64 === Buffer.from(gtBytes).toString('base64'), 'after ready: the verified prediction and ground-truth artifacts, byte for byte');
-    check('V2R2', out.some((m) => m.type === 'layers' && m.prediction === true && m.groundTruth === true) && out.some((m) => m.type === 'slice' && m.index === 44),
-      'layers on, and the band at the 2D slice the screen was opened from');
-    check('V2R3', has(r, /Prediction \(RAW\)/) && has(r, /^loading…$/), `before the viewer reports the meshes the layers read loading: ${texts(r).filter((t) => t === 'loading…').length}`);
+    check('V2R2', out.some((m) => m.type === 'slice' && m.index === 44), 'and the band at the 2D slice the screen was opened from');
+    const markerMsg = out.find((m) => m.type === 'markers');
+    check('V2R2', markerMsg && JSON.stringify(markerMsg.items.map(({ size, small, ...m }) => m)) === JSON.stringify(ERROR_COMPONENTS.map((c) => ({ id: c.id, cls: c.class, at: c.marker_voxel, voxels: c.voxel_count })))
+      && markerMsg.items.every((m) => m.size >= 6 && m.size <= 28 && m.small === false) && markerMsg.items[0].size === 28,
+    `the three verified markers, largest first, each with its drawn size and none of them small: ${markerMsg ? markerMsg.items.map((m) => `${m.id} ${m.size}`).join(',') : '-'}`);
     await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
     await fromViewer(r, { type: 'loaded', role: 'groundTruth', triangles: 12, vertices: 8 });
-    check('V2R3', texts(r).filter((t) => t === '12 triangles').length === 2 && has(r, /^Prediction: ON$/) && has(r, /^Ground: ON$|^Ground truth: ON$/), 'both layers report their triangles and have their switch');
-    await press(r, 'Prediction: ON');
-    check('V2R3', sentJson().filter((m) => m.type === 'layers').pop().prediction === false && has(r, /^Prediction: OFF$/), 'the prediction switch tells the viewer');
-    await press(r, 'Prediction: OFF');
-    check('V2R4', has(r, /Nothing selected/) && entry(r, 'Open in 2D').props.disabled === true && has(r, /Open in 2D needs a selected slice/), 'no selection: Open in 2D is disabled and says why');
-    check('V2R4', has(r, /Amber band on the surface: slice 45 of 88 \(the 2D slice you came from\)/), 'the band is the 2D slice the user came from');
-    check('V2R4', has(r, /Voxel-index frame .* no millimetres/) && has(r, /DR-005 is open/), 'the frame and the error-view gap are stated');
-    const L = entry(r, 'Fit camera');
-    await act(async () => { L.props.onPress(); });
-    check('V2R4', sentJson().pop().type === 'fit', 'Fit camera tells the viewer');
+    check('V2R3', !has(r, /^LOADING$/) && web(r) !== null, 'once the surface is drawn the loading state is gone');
+    check('V2R3', has(r, /^1 FN region \(523 voxels\) · 2 FP regions \(43 voxels\)$/), 'nothing selected: the panel counts the error regions');
+    check('V2R4', has(r, /^Tap the surface to pick a slice, or an error marker to see its region\.$/) && isOpen2D(r).props.disabled === true,
+      'no selection: Open in 2D is disabled and the hint says what to do');
+    check('V2R4', !has(r, /Voxel-index frame|no millimetres/), 'the frame note is not on the main surface');
+    // Responsive (device session r5): the panel's first row wraps, with the slice number never shrunk and the label not cut to one line,
+    // so "Predicti..." and a pushed "Slice" cannot happen at 320 dp and font scale 1.3.
+    {
+      const flat = (st) => (Array.isArray(st) ? Object.assign({}, ...st.map(flat)) : (st && typeof st === 'object' ? st : {}));
+      const top = flat(byTestId(r, 'selection-top').props.style);
+      const what = byTestId(r, 'selection-top').children.find((c) => typeof c.type === 'string' && flat(c.props.style).flexShrink === 1);
+      const readoutStyle = flat(byTestId(r, 'slice-readout').props.style);
+      const label = r.root.findAll((n) => n.type === 'Text' && /^Prediction · /.test(textOf(n)))[0];
+      check('RP-V2c', top.flexWrap === 'wrap' && Boolean(what) && flat(what.props.style).flexWrap === 'wrap' && readoutStyle.marginLeft === 'auto' && readoutStyle.flexShrink === 0
+        && label.props.numberOfLines === undefined,
+      'SCR-05 panel: the first row wraps, the slice number is at the right of its line and never shrunk, the label is not cut to one line');
+    }
+    // Responsive (device session r5): the WebView page's text follows the system font size up to the label cap (the page's tools are laid out
+    // for that: viewerTools.mjs), instead of the 17 px that broke "Ground truth" into two lines at font scale 1.3.
+    {
+      const zooms = [];
+      for (const fs of [1, 1.3, 2]) {
+        globalThis.__fontScale = fs;
+        await act(async () => { await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 }); });
+        zooms.push(web(r).props.textZoom);
+      }
+      globalThis.__fontScale = 1;
+      check('RP-V2d', zooms.join() === '100,115,115', `the WebView's textZoom follows the system font size and stops at the label cap: scale 1, 1.3, 2 give ${zooms.join(', ')} %`);
+    }
+    // Responsive (device session r6): the page the WebView is given keeps the layer rows in a box of their own under the Views group, Cut and the
+    // compass (they ran up over +Z, -Z, Fit and the compass at 320 dp and font scale 1.3, where the free area is 307 px high): the box starts at
+    // TOP_BELOW, scrolls when its rows do not fit, and the four rows fit that worst case without scrolling. Style arithmetic, not device evidence.
+    {
+      const { TOP_BELOW } = await imp('src/screens/v2-3d/viewerTools.mjs');
+      const html = web(r).props.source.html;
+      const rule = (selector, from = 0) => { const i = html.indexOf(`${selector}{`, from); return i < 0 ? '' : html.slice(i, html.indexOf('}', i)); };
+      const narrowAt = html.lastIndexOf('@media (max-width:383px)'); // the tools' own rules, after the gizmo's
+      const wide = rule('#tools .layers');
+      const narrow = rule('#tools .layers', narrowAt);
+      const narrowBottom = Number(/bottom:(\d+)px/.exec(narrow)[1]);
+      check('RP-V2e', html === VIEWER_HTML && wide.includes(`top:${TOP_BELOW.wide}px;bottom:6px`) && /overflow-y:auto/.test(wide) && html.includes('#tools .layers>*{flex:none}')
+        && narrow.includes(`top:${TOP_BELOW.narrow}px`) && 4 * 48 <= 307 - TOP_BELOW.narrow - narrowBottom && html.includes('#axes{left:161px;top:57px}'),
+      `SCR-05 page: the layer rows have their own box under the groups above (starts at ${TOP_BELOW.wide} px, ${TOP_BELOW.narrow} px on a narrow page), the compass is in the grid's eighth cell, and four rows fit 307 px`);
+    }
+    const hex = sum(predBytes);
+    check('V2R3', hasDetail(new RegExp(`^Prediction MESH_${hex}$`)) && hasDetail(/^Prediction: 12 triangles · 8 vertices$/) && hasDetail(new RegExp(`^Prediction checksum sha256:${hex}$`))
+      && hasDetail(/^Case CASE_0061$/) && hasDetail(/^Run RUN_A$/) && hasDetail(/^Prediction RAW · Evaluation$/), 'the Details sheet (the shell\'s, from nav.setContext) has the ids, checksums and mesh sizes');
+    check('V2R4', hasDetail(/Voxel-index frame\. Geometry is not validated: no millimetres are shown\./), 'and the frame note');
+    check('V2R4', hasDetail(/voxel axes, not anatomical directions: x = column, y = row, z = slice/), 'and what the x, y, z of the corner gizmo mean: voxel axes, column, row, slice');
+    check('V2R4', !has(r, /voxel axes|x = column/), 'which the main surface does not say');
+    check('V2R3', hasDetail(/^Error geometry ERRGEOM_/) && hasDetail(/^1 FN region/), 'and the error geometry');
     await act(async () => { r.unmount(); });
   }
 
-  // 10b. H7: pick -> "slice n / total" -> Open in 2D (push to SCR-03, same run and variant, returnParams)
+  // 10b. H7: pick -> "Slice n / total" -> Open in 2D (push to SCR-03, same run and variant, returnParams)
   {
     const backend = meshBackend();
     const { r, recorded } = await mount(backend, P);
     await fromViewer(r, { type: 'ready' });
     await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
     await fromViewer(r, { type: 'pick', role: 'prediction', triangle: 5, slice: 52 });
-    check('V2R5', has(r, /^slice 53 \/ 88 {2}\(z = 52\) · picked on prediction$/), `the pick shows slice n / total: ${texts(r).find((t) => t.startsWith('slice ')) || '-'}`);
-    check('V2R5', has(r, /Amber band on the surface: slice 53 of 88 \(the picked slice\)/) && sentJson().filter((m) => m.type === 'slice').pop().index === 52, 'the band follows the pick');
-    check('V2R5', entry(r, 'Open in 2D').props.disabled === false, 'Open in 2D is enabled by a valid pick');
+    check('V2R5', has(r, /^Picked on the prediction$/) && has(r, /^Slice 53 \/ 88$/) && !has(r, /z = /), `the pick shows slice n / total, 1-based: ${texts(r).find((t) => t.startsWith('Slice ')) || '-'}`);
+    check('V2R5', sentJson().filter((m) => m.type === 'slice').pop().index === 52, 'the band follows the pick');
+    check('V2R5', isOpen2D(r).props.disabled === false && byA11y(r, 'Open in 2D at slice 53'), 'Open in 2D is enabled by a valid pick and names the slice it opens');
     await press(r, 'Open in 2D');
     check('V2R5', recorded.pushes.length === 1 && recorded.pushes[0][0] === 'SCR-03'
       && JSON.stringify(recorded.pushes[0][1]) === JSON.stringify({ caseId: 'CASE_0061', runId: 'RUN_A', variant: 'RAW', sliceIndex: 52 })
       && JSON.stringify(recorded.pushes[0][2]) === JSON.stringify({ runId: 'RUN_A', variant: 'RAW', sliceIndex: 52 }),
     `push SCR-03 at the picked slice for the same run and variant, with returnParams: ${JSON.stringify(recorded.pushes[0] || null)}`);
+    check('V2R5', hasDetail(/^Slice 53 \/ 88 · z 52$/), 'the 0-based z index is in the Details sheet, next to the 1-based slice');
     // a background tap clears the selection - nothing can navigate
     await fromViewer(r, { type: 'pick', role: null, triangle: null, slice: null });
-    check('V2R6', has(r, /No surface at that point: nothing selected/) && entry(r, 'Open in 2D').props.disabled === true, 'a background tap clears the selection and disables Open in 2D');
-    check('V2R6', has(r, /Amber band on the surface: slice 45 of 88 \(the 2D slice you came from\)/), 'and the band returns to the 2D slice (not the old pick)');
-    await act(async () => { entry(r, 'Open in 2D').props.onPress && entry(r, 'Open in 2D').props.onPress(); });
+    check('V2R6', has(r, /No surface at that point: nothing selected/) && isOpen2D(r).props.disabled === true, 'a background tap clears the selection and disables Open in 2D');
+    check('V2R6', has(r, /^Slice 45 \/ 88$/), 'and the band returns to the 2D slice (not the old pick)');
+    await act(async () => { isOpen2D(r).props.onPress && isOpen2D(r).props.onPress(); });
     check('V2R6', recorded.pushes.length === 1, 'a disabled button pushes nothing');
     // a pick outside the volume, a malformed pick, a pick before any mesh: never selected
     await fromViewer(r, { type: 'pick', role: 'prediction', triangle: 1, slice: 88 });
-    check('V2R6', has(r, /outside this volume \(88 slices\): ignored/) && entry(r, 'Open in 2D').props.disabled === true, 'a slice outside the volume is refused, not clamped');
+    check('V2R6', has(r, /outside this volume \(88 slices\): ignored/) && isOpen2D(r).props.disabled === true, 'a slice outside the volume is refused, not clamped');
     await fromViewer(r, { type: 'pick', role: 'prediction', slice: '7' });
-    check('V2R6', has(r, /outside this volume/) && entry(r, 'Open in 2D').props.disabled === true, 'a malformed pick changes nothing');
+    check('V2R6', has(r, /outside this volume/) && isOpen2D(r).props.disabled === true, 'a malformed pick changes nothing');
     await fromViewer(r, { type: 'pick', role: 'groundTruth', triangle: 2, slice: 0 });
-    check('V2R6', has(r, /^slice 1 \/ 88 {2}\(z = 0\) · picked on ground truth$/) && entry(r, 'Open in 2D').props.disabled === false, 'slice 0 is a slice, picked on the ground-truth layer');
+    check('V2R6', has(r, /^Picked on the ground truth$/) && has(r, /^Slice 1 \/ 88$/) && isOpen2D(r).props.disabled === false, 'slice 0 is a slice, picked on the ground-truth surface');
     await act(async () => { r.unmount(); });
   }
 
+  // 10j. error markers (PR-3D-05, PR-ERR-03): a marker tap says what the region is, its size and slices, and opens SCR-03 there
+  {
+    const backend = meshBackend();
+    const { r, recorded } = await mount(backend, P);
+    await fromViewer(r, { type: 'ready' });
+    await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    await fromViewer(r, { type: 'marker', id: 'FN_0001' });
+    check('V2R15', has(r, /^Missed region \(FN\)$/) && has(r, /^Ground truth that the prediction left out\.$/) && has(r, /^523 voxels · Slices 11\u201313 · Region 1 of 3$/),
+      `the tapped marker reads what it is, its size, its slices and its place: ${texts(r).find((t) => /voxels/.test(t)) || '-'}`);
+    check('V2R15', lastSent('select').id === 'FN_0001' && lastSent('slice').index === 11 && has(r, /^Slice 12 \/ 88$/),
+      'the viewer highlights it and the band moves to the slice of its marker voxel (inside the region)');
+    check('V2R15', !has(r, /FN_0001|z = 10/), 'no region id or z index on the main surface');
+    check('V2R15', byA11y(r, 'Open in 2D at slice 12') && isOpen2D(r).props.disabled === false, 'Open in 2D names the slice it will open');
+    await press(r, 'Open in 2D');
+    check('V2R15', recorded.pushes.length === 1 && recorded.pushes[0][0] === 'SCR-03'
+      && JSON.stringify(recorded.pushes[0][1]) === JSON.stringify({ caseId: 'CASE_0061', runId: 'RUN_A', variant: 'RAW', sliceIndex: 11 })
+      && JSON.stringify(recorded.pushes[0][2]) === JSON.stringify({ runId: 'RUN_A', variant: 'RAW', sliceIndex: 11 }),
+    `Open in 2D: SCR-03 of the same case, run and variant at the region's slice: ${JSON.stringify(recorded.pushes[0] || null)}`);
+    await fromViewer(r, { type: 'marker', id: 'FP_0001' });
+    check('V2R15', has(r, /^Extra region \(FP\)$/) && has(r, /^Predicted where the ground truth has none\.$/) && has(r, /^40 voxels · Slice 11 · Region 2 of 3$/) && lastSent('select').id === 'FP_0001',
+      'a false positive reads as an extra region, in the singular for one slice');
+    check('V2R15', hasDetail(/^FP_0001$/) && hasDetail(/^FP, slice 11 \(z 10\), 40 voxels$/), 'the Details sheet has the region id and the z index');
+    await fromViewer(r, { type: 'marker', id: 'FN_9999' });
+    check('V2R15', has(r, /not in this error geometry: ignored/) && isOpen2D(r).props.disabled === true && lastSent('select').id === null,
+      'a marker id the screen does not hold selects nothing');
+    await fromViewer(r, { type: 'marker', id: 'FP_0002' });
+    await fromViewer(r, { type: 'pick', role: 'prediction', triangle: 3, slice: 40 });
+    check('V2R15', lastSent('select').id === null && has(r, /^Slice 41 \/ 88$/) && has(r, /^Picked on the prediction$/), 'a surface pick replaces the marker selection');
+    await act(async () => { r.unmount(); });
+  }
+
+  // 10k. the tools (layers, opacity, cut, views, Previous / Next) are the page's own: the app sends data, the selection
+  // and the insets, never a tool message, and draws no tool of its own (v2_viewer.test.mjs presses them in the page)
+  {
+    const backend = meshBackend();
+    const { r } = await mount(backend, P);
+    await fromViewer(r, { type: 'ready' });
+    await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    await fromViewer(r, { type: 'loaded', role: 'groundTruth', triangles: 12, vertices: 8 });
+    await fromViewer(r, { type: 'marker', id: 'FP_0001' });
+    await fromViewer(r, { type: 'pick', role: 'groundTruth', triangle: 2, slice: 7 });
+    const types = [...new Set(sentJson().map((m) => m.type))].sort().join();
+    check('V2R16', types === 'insets,markers,mesh,select,slice', `the app sends only mesh, markers, slice, select and the insets: ${types}`);
+    check('V2R16', !byA11y(r, 'Next error region') && !byA11y(r, 'Previous error region') && !has(r, /^(Cut|Fit|\+X|\u2212Z)$/) && !has(r, /opacity|Opacity/),
+      'and draws no layer, opacity, cut, view or Previous / Next control: they are the page\'s');
+    const sizes = r.root.findAll((n) => n.type === 'TouchableOpacity').map(hitSize);
+    check('V2R16', sizes.length >= 1 && sizes.every(([w, h]) => w >= 48 && h >= 48), `every control of the screen has a touch target of at least 48 dp: ${JSON.stringify(sizes)}`);
+    await act(async () => { r.unmount(); });
+  }
+
+  // 10k2. many regions: the small ones are left out by default and the panel says how many; the page's Small regions
+  // switch (a message to the app) changes the count of "Region k of N" and the words about what is hidden
+  {
+    const backend = meshBackend({ errors: 'many' });
+    const { r } = await mount(backend, P);
+    await fromViewer(r, { type: 'ready' });
+    await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    const items = lastSent('markers').items;
+    check('V2R21', items.map((m) => m.id).join() === 'FN_0001,FP_0001,FP_0002,FP_0003,FP_0004,FN_0002' && items.map((m) => m.small).join() === 'false,false,false,true,true,true',
+      `the viewer gets all six regions, largest first, the last three marked small: ${items.map((m) => `${m.id}${m.small ? '*' : ''}`).join(',')}`);
+    check('V2R21', items[0].size === 28 && items[5].size < 8 && items.every((m, i) => i === 0 || m.size <= items[i - 1].size), `marker sizes fall with the region size: ${items.map((m) => m.size).join(',')}`);
+    check('V2R21', has(r, /^2 FN regions \(6,002 voxels\) · 4 FP regions \(865 voxels\)$/), 'the totals count every region, hidden or not');
+    check('V2R21', has(r, /^3 small regions hidden \(under 30 voxels\)$/), `the panel says how many are hidden: ${texts(r).find((t) => /hidden/.test(t)) || '-'}`);
+    await fromViewer(r, { type: 'marker', id: 'FP_0002' });
+    check('V2R21', has(r, /^31 voxels · Slice 13 · Region 3 of 3$/) && has(r, /^3 small regions hidden \(under 30 voxels\)$/),
+      `a region is a place among the regions shown (3 of 3, not of 6) and the hidden count stays: ${texts(r).find((t) => /Region/.test(t)) || '-'}`);
+    await fromViewer(r, { type: 'small', on: true });
+    check('V2R21', !has(r, /hidden/) && has(r, /^31 voxels · Slice 13 · Region 3 of 6$/), 'with the small regions on nothing is hidden and the walk has six regions');
+    await fromViewer(r, { type: 'marker', id: 'FP_0004' });
+    check('V2R21', has(r, /^5 voxels · Slice 15 · Region 5 of 6$/) && lastSent('select').id === 'FP_0004', 'a small region can be selected once it is shown');
+    check('V2R21', hasDetail(/^Small regions: 3 of 6, under 30 voxels \(0\.5 % of the largest region, 6,000\)$/), 'Details has the rule, in numbers');
+    await fromViewer(r, { type: 'small', on: false });
+    check('V2R21', has(r, /^Tap the surface to pick a slice, or an error marker to see its region\.$/) && lastSent('select').id === null && isOpen2D(r).props.disabled === true,
+      'switching them off with a small region selected leaves nothing selected');
+    check('V2R21', has(r, /^3 small regions hidden \(under 30 voxels\)$/) && has(r, /^2 FN regions \(6,002 voxels\) · 4 FP regions \(865 voxels\)$/), 'the count is back and the totals have not moved');
+    await fromViewer(r, { type: 'small', on: true });
+    await fromViewer(r, { type: 'ready' });
+    check('V2R21', has(r, /^3 small regions hidden \(under 30 voxels\)$/), 'a page that starts again starts with the small regions off, and the panel follows');
+    check('V2R21', Boolean(byTestId(r, 'hidden-regions')), 'the hidden count is its own line of the panel');
+    await act(async () => { r.unmount(); });
+  }
+
+  // 10l. the error layer alone fails: the surfaces stay, a sentence says the markers are missing, nothing is drawn for them
+  {
+    for (const [errors, expect] of [['missing', /^Errors: unavailable \(ARTIFACT_NOT_FOUND\)$/], ['other-surface', /^Errors: error \(ERRORS_OTHER_SURFACE\)/], ['tamper', /^Errors: error \(CONTRACT_DRIFT\)/]]) {
+      const backend = meshBackend({ errors });
+      const { r } = await mount(backend, P);
+      await fromViewer(r, { type: 'ready' });
+      await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+      check('V2R18', web(r) !== null && has(r, /^The error markers are not available for this prediction\.$/) && !sentJson().some((m) => m.type === 'markers'),
+        `${errors}: the surface stays, the panel says the markers are not available, no marker reaches the viewer`);
+      check('V2R18', hasDetail(expect), `${errors}: the Details sheet names why: ${detailLines().find((t) => expect.test(t)) || '-'}`);
+      await act(async () => { r.unmount(); });
+    }
+    const m2 = await mount(meshBackend(), P);
+    await fromViewer(m2.r, { type: 'ready' });
+    await fromViewer(m2.r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    await fromViewer(m2.r, { type: 'error', role: 'errors', code: 'VIEWER_ERROR', message: 'MARKERS_INVALID: a marker is malformed' });
+    check('V2R18', web(m2.r) !== null && has(m2.r, /^The error markers are not available for this prediction\.$/), 'markers the viewer refused read as not available, the surface stays');
+    check('V2R18', hasDetail(/^Errors: error \(VIEWER_ERROR\): MARKERS_INVALID/), 'and the viewer\'s code is in Details');
+    await act(async () => { m2.r.unmount(); });
+  }
+
+  // 10m. privacy: no cache, no storage; only voxel geometry crosses into the WebView; GPU memory is freed on leave
+  {
+    const backend = meshBackend();
+    const { r, recorded } = await mount(backend, P);
+    const w = web(r).props;
+    check('V2R19', w.incognito === true && w.cacheEnabled === false && w.cacheMode === 'LOAD_NO_CACHE' && w.domStorageEnabled === false
+      && w.thirdPartyCookiesEnabled === false && w.allowFileAccess === false && w.source.html === VIEWER_HTML && !w.injectedJavaScript,
+    'WebView: incognito, cache off, no DOM storage or cookies, no file access, the static page only');
+    await fromViewer(r, { type: 'ready' });
+    await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    await fromViewer(r, { type: 'loaded', role: 'groundTruth', triangles: 12, vertices: 8 });
+    await fromViewer(r, { type: 'marker', id: 'FN_0001' });
+    await fromViewer(r, { type: 'pick', role: 'prediction', triangle: 3, slice: 20 });
+    const allowed = ['mesh', 'markers', 'slice', 'select', 'insets', 'dispose'];
+    const words = ['CASE_0061', 'RUN_A', 'ART_RAW', 'MASK_CASE_0061', 'http', 'backend.invalid', 'sha256', 'MESH_', 'ERRGEOM_', sum(predBytes), sum(errBytes)];
+    const leaks = sentJson().flatMap((m) => {
+      const text = JSON.stringify({ ...m, b64: undefined });
+      return [...(allowed.includes(m.type) ? [] : [`type ${m.type}`]), ...words.filter((x) => text.includes(x))];
+    });
+    // (The page's own error codes start with MESH_, so the static page is checked for the identifiers only.)
+    const inPage = ['CASE_', 'RUN_', 'ART_RAW', 'http', 'backend.invalid', 'sha256:', 'ERRGEOM_'].filter((x) => VIEWER_HTML.includes(x));
+    check('V2R19', sentJson().length >= 6 && leaks.length === 0 && inPage.length === 0,
+      `${sentJson().length} messages: no case, run, mask, server or checksum crosses into the WebView (${[...leaks, ...inPage].join(', ') || 'none'})`);
+    const meshHeader = Buffer.from(predBytes).toString('latin1');
+    check('V2R19', !/CASE_|RUN_|MASK_/.test(meshHeader), 'the mesh bytes themselves carry no case identifier');
+    sent.length = 0;
+    await act(async () => { r.unmount(); });
+    check('V2R19', sent.length === 1 && JSON.parse(sent[0]).type === 'dispose' && recorded.pushes.length === 0, 'leaving the screen tells the page to free its GPU buffers');
+  }
+  // 10n. viewer chrome: the screen opts in, the WebView fills the screen under the floating app bar, the app bar and the
+  // Details sheet say what the screen reports (nav.setContext), and the page is told how much room the bar and the panel take
+  {
+    const { chromeOf, CHROME, screenMeta } = await imp('src/navigation/routes.mjs');
+    const { contextDetails, headerLines } = await imp('src/navigation/header.mjs');
+    check('V2R20', Inspector3DScreen.chrome === CHROME.VIEWER && chromeOf(Inspector3DScreen) === CHROME.VIEWER, 'SCR-05 opts in to the viewer chrome: the app bar floats over it and the tab bar is hidden');
+    const backend = meshBackend();
+    const { r, recorded } = await mount(backend, P);
+    const style = Object.assign({}, ...[web(r).props.style].flat(3).filter(Boolean));
+    check('V2R20', style.position === 'absolute' && style.left === 0 && style.right === 0 && style.top === 0 && style.bottom === 0, 'the WebView fills the whole screen, behind the app bar and the bottom panel');
+    check('V2R20', Boolean(byTestId(r, 'viewer-scrim')), 'the top scrim is drawn over the page, under the app bar');
+    await fromViewer(r, { type: 'ready' });
+    await fromViewer(r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    await fromViewer(r, { type: 'loaded', role: 'groundTruth', triangles: 12, vertices: 8 });
+    const ctx = reported(recorded);
+    const head = headerLines(screenMeta('SCR-05'), P, ctx, { studyId: null });
+    check('V2R20', head.title === 'CASE_0061' && /^.+ · Raw$/.test(head.subtitle) && !/RUN_|run /.test(head.subtitle),
+      `the app bar names the case, then the experiment and the prediction, not the run id: "${head.title}" / "${head.subtitle}"`);
+    check('V2R20', contextDetails(ctx).map((sec) => sec.title).join() === 'This view,Surfaces,Error regions,Frame',
+      `the shell takes the screen's Details sections: ${contextDetails(ctx).map((sec) => sec.title).join(', ')}`);
+    check('V2R20', !ctx.actions && !ctx.overflow, 'no icon button and no "more" menu: nothing in this screen needs one');
+    check('V2R20', lastSent('insets').top === 56 && lastSent('insets').bottom === 168, `the page is told the app bar is 56 dp and (until measured) the panel 168 dp: ${JSON.stringify(lastSent('insets'))}`);
+    await act(async () => { byTestId(r, 'selection-dock').props.onLayout({ nativeEvent: { layout: { height: 214 } } }); });
+    await tick(20);
+    check('V2R20', lastSent('insets').bottom === 214, `the measured panel height reaches the page: ${JSON.stringify(lastSent('insets'))}`);
+    check('V2R20', lastSent('slice').index === 44 && lastSent('slice').label === '45', 'the slice number the page shows is the one the app wrote with the shared formatter');
+    await fromViewer(r, { type: 'marker', id: 'FN_0001' });
+    check('V2R20', lastSent('slice').label === '12' && hasDetail(/^FN, slices 11-13 \(z 10-12\), 523 voxels$/, recorded), 'and it follows the selection');
+    check('V2R20', !has(r, /^Details$/), 'the panel has no Details button: the app bar\'s Info opens the sheet');
+    await act(async () => { r.unmount(); });
+    check('V2R20', recorded.contexts[recorded.contexts.length - 1] === null, 'leaving the screen clears what it reported');
+    // Responsive (device session r4): the app bar names the experiment as people do and writes no experiment id; the id
+    // is the Details sheet's "Experiment" line.
+    const named = await mount(meshBackend({ experimentId: 'EXP-D-100' }), P);
+    await fromViewer(named.r, { type: 'ready' });
+    await fromViewer(named.r, { type: 'loaded', role: 'prediction', triangles: 12, vertices: 8 });
+    const namedHead = headerLines(screenMeta('SCR-05'), P, reported(named.recorded), { studyId: null });
+    check('RP-V2a', namedHead.title === 'CASE_0061' && namedHead.subtitle === 'DINOv2 100 % · Raw' && !/EXP-/.test(namedHead.subtitle)
+      && hasDetail(/^Experiment EXP-D-100$/, named.recorded),
+    `SCR-05 app bar: "${namedHead.title}" / "${namedHead.subtitle}"; the id is in Details`);
+    await act(async () => { named.r.unmount(); });
+    // the states before there is a viewer: the app bar names the case, content starts below it
+    const loadingBackend = meshBackend({ missing: ['ART_RAW'] });
+    const m2 = await mount(loadingBackend, P);
+    const belowBar = m2.r.root.findAll((n) => n.props && n.props.style && [n.props.style].flat(3).some((st) => st && st.paddingTop === 56)).length > 0;
+    check('V2R20', belowBar && reported(m2.recorded).title === 'CASE_0061' && /^.+ · Raw$/.test(reported(m2.recorded).subtitle), 'an unavailable surface: the state panel starts below the app bar, which still names the case');
+    await act(async () => { m2.r.unmount(); });
+    const { forgetSession } = await imp('src/lib/caseMode.mjs');
+    forgetSession();
+    const m3 = await mount(meshBackend(), { caseId: 'CASE_0061', runId: 'RUN_A' });
+    check('V2R20', has(m3.r, /^Which prediction\?$/) && reported(m3.recorded).title === 'CASE_0061' && reported(m3.recorded).subtitle === '3D view', 'the variant question: the app bar names the case and says nothing of the run');
+    await act(async () => { m3.r.unmount(); });
+    forgetSession();
+  }
   // 10c. INFERENCE_REVIEW (INT-12): prediction mesh yes, ground truth never asked for
   {
     const backend = meshBackend({ caseMode: 'INFERENCE_REVIEW' });
@@ -2430,11 +3119,11 @@ function reviewBackend({ seedVersion = false } = {}) {
     const paths = backend.requests.map((u) => u.replace('https://backend.invalid', ''));
     check('V2R7', !paths.some((p) => p.includes('/ground-truth')) && !paths.some((p) => p.includes('MASK_CASE_0061')) && !paths.includes(`/api/v1/artifacts/${sum(gtBytes)}.cmesh`),
       'no request for ground truth, nor for its mesh');
-    check('V2R7', paths.some((p) => p.endsWith('source_mask_id=ART_RAW')) && has(r, /unavailable \(GROUND_TRUTH_UNAVAILABLE\)/), 'the prediction mesh is requested; the ground-truth layer says why it is unavailable');
-    const gt = entry(r, 'Ground truth: n/a');
-    check('V2R7', gt && gt.props.disabled === true, 'its switch is disabled');
+    check('V2R7', paths.some((p) => p.endsWith('source_mask_id=ART_RAW')) && has(r, /^This case has no ground truth, so only the prediction is shown\.$/), 'the prediction mesh is requested; one sentence says there is no ground truth');
+    check('V2R7', !paths.some((p) => p.includes('error-reconstruction')) && !has(r, /^The (error markers|ground-truth surface)/), 'no error geometry is asked for either, and no second sentence about it');
     await fromViewer(r, { type: 'ready' });
     check('V2R7', sentJson().filter((m) => m.type === 'mesh').map((m) => m.role).join() === 'prediction', 'only the prediction artifact reaches the viewer');
+    check('V2R7', hasDetail(/^Ground truth: unavailable \(GROUND_TRUTH_UNAVAILABLE\)$/) && hasDetail(/^Errors: unavailable \(GROUND_TRUTH_UNAVAILABLE\)$/), 'Details names the reason for each layer');
     await act(async () => { r.unmount(); });
   }
 
@@ -2443,7 +3132,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     const backend = meshBackend({ missing: ['ART_RAW'] });
     const { r, recorded } = await mount(backend, P);
     check('V2R8', has(r, /EMPTY UNAVAILABLE/) && has(r, /(code|reason) ARTIFACT_NOT_FOUND/) && has(r, /does not exist on the server/), `unavailable with the API reason: ${texts(r).filter((t) => /ARTIFACT_NOT_FOUND|UNAVAILABLE/.test(t)).join(' | ')}`);
-    check('V2R8', web(r) === null && has(r, /No mesh is drawn and nothing is substituted/), 'no viewer is mounted');
+    check('V2R8', web(r) === null && has(r, /No 3D surface is shown\./), 'no viewer is mounted, and the screen says so');
     const asked = backend.requests.filter((u) => u.includes('/reconstruction?')).length;
     await press(r, 'Refresh');
     await tick(250);
@@ -2468,7 +3157,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     const withProc = meshBackend({ processed: true });
     const m2 = await mount(withProc, { ...P, variant: 'PROCESSED' });
     const p2 = withProc.requests.map((u) => u.replace('https://backend.invalid', ''));
-    check('V2R9', p2.some((p) => p.endsWith('source_mask_id=ART_PROC')) && has(m2.r, /Prediction \(PROCESSED\)/) && web(m2.r) !== null, 'a run with a PROCESSED prediction shows it, labelled PROCESSED');
+    check('V2R9', p2.some((p) => p.endsWith('source_mask_id=ART_PROC')) && has(m2.r, /^Prediction · Processed$/) && web(m2.r) !== null, 'a run with a PROCESSED prediction shows it, labelled Processed');
     await act(async () => { m2.r.unmount(); });
   }
 
@@ -2481,8 +3170,9 @@ function reviewBackend({ seedVersion = false } = {}) {
     const gtTamper = meshBackend({ tamper: ['MASK_CASE_0061'] });
     const m2 = await mount(gtTamper, P);
     await fromViewer(m2.r, { type: 'ready' });
-    check('V2R10', web(m2.r) !== null && has(m2.r, /error \(CONTRACT_DRIFT\)/) && sentJson().filter((m) => m.type === 'mesh').map((m) => m.role).join() === 'prediction',
-      'tampered ground-truth bytes: that layer reads error, the prediction still draws, the bad bytes never reach the viewer');
+    check('V2R10', web(m2.r) !== null && has(m2.r, /^The ground-truth surface is not available\.$/) && hasDetail(/^Ground truth: error \(CONTRACT_DRIFT\)/)
+      && sentJson().filter((m) => m.type === 'mesh').map((m) => m.role).join() === 'prediction',
+    'tampered ground-truth bytes: a sentence says the surface is not available (the code is in Details), the prediction still draws, the bad bytes never reach the viewer');
     await act(async () => { m2.r.unmount(); });
   }
 
@@ -2503,7 +3193,7 @@ function reviewBackend({ seedVersion = false } = {}) {
     const m3 = await mount(meshBackend(), P);
     await fromViewer(m3.r, { type: 'ready' });
     await fromViewer(m3.r, { type: 'error', role: 'groundTruth', code: 'VIEWER_ERROR', message: 'MESH_GRID: the two meshes do not share one grid' });
-    check('V2R11', web(m3.r) !== null && has(m3.r, /error \(VIEWER_ERROR\): MESH_GRID/), 'a ground-truth layer the viewer refused reads error; the prediction stays');
+    check('V2R11', web(m3.r) !== null && has(m3.r, /^The ground-truth surface is not available\.$/) && hasDetail(/^Ground truth: error \(VIEWER_ERROR\): MESH_GRID/), 'a ground-truth layer the viewer refused is reported; the prediction stays');
     await act(async () => { m3.r.unmount(); });
   }
 
@@ -2513,11 +3203,11 @@ function reviewBackend({ seedVersion = false } = {}) {
     forgetSession();
     const backend = meshBackend();
     const { r } = await mount(backend, { caseId: 'CASE_0061', runId: 'RUN_A' });
-    check('V2R12', has(r, /Prediction variant/) && has(r, /There is no default/) && web(r) === null
+    check('V2R12', has(r, /^Which prediction\?$/) && has(r, /Choose the prediction the 3D surface is built from\./) && web(r) === null
       && !backend.requests.some((u) => u.includes('/reconstruction')), 'no variant: the screen asks and requests no mesh');
-    await press(r, 'RAW');
+    await tap(byA11y(r, 'RAW'));
     await tick(250);
-    check('V2R12', web(r) !== null && has(r, /Prediction \(RAW\)/), 'after the choice the mesh is requested and shown');
+    check('V2R12', web(r) !== null && has(r, /^Prediction · Raw$/), 'after the choice the mesh is requested and shown');
     forgetSession();
     await act(async () => { r.unmount(); });
   }
