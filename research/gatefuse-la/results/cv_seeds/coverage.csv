@@ -1,0 +1,8 @@
+arm,n_vols,n_seeds,n_runs
+gate,80,3,15
+recipe,80,3,15
+scalar,80,3,15
+unet,80,3,15
+w256,80,3,15
+w32,80,3,15
+w64,80,3,15

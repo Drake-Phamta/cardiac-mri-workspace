@@ -1,4 +1,4 @@
-"""Write the sample images required by the submission (samples/):
+"""Write the sample images (samples/):
 8 axial test slices (contrast-stretched, native size) with their reference
 masks, plus one complete test volume in the original h5 format for the
 volume demo. Files: <case>_z<slice>_img.png, <case>_z<slice>_mask.png.

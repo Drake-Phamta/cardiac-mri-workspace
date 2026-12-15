@@ -1,12 +1,12 @@
-"""Classical baseline - no learning (chapters 3, 5 and 7).
+"""Classical baseline - no learning.
 
-  1. 3D Gaussian smoothing, sigma                          (ch. 3, noise suppression)
-  2. global Otsu threshold scaled by k                      (ch. 5, thresholding)
-  3. morphological opening, diamond element of radius r     (ch. 7, cut thin bridges
+  1. 3D Gaussian smoothing, sigma                          (noise suppression)
+  2. global Otsu threshold scaled by k                      (thresholding)
+  3. morphological opening, diamond element of radius r     (cut thin bridges
      between the atrium and the pulmonary veins / aorta / ventricle)
   4. 3D connected components; keep the component with most voxels inside
      the central half of the ROI (the volumes are cropped around the atrium)
-  5. closing (radius 1) + slice-wise hole filling             (ch. 7)
+  5. closing (radius 1) + slice-wise hole filling
 
 (sigma, k, r) are chosen by grid search on the 8 validation volumes plus the
 first 16 training volumes (mean 3D Dice); the test set is never used.

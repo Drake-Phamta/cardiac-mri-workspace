@@ -16,7 +16,7 @@ def fake_scores(make_scores):
             for pp in ("raw", "lcc", "lcc_fill", "lcc_fill_close"):
                 parts.append(make_scores(raw + (0.08 / n if pp != "raw" else 0), pp=pp, model=model,
                                          fusion="token" if model == "gate" else "none",
-                                         split_set="ip" if n in (8, 72) else f"n{n}",
+                                         split_set="main" if n in (8, 72) else f"n{n}",
                                          labels="few" if n < 16 else "full", n_train_vols=n))
     return pd.concat(parts, ignore_index=True)
 

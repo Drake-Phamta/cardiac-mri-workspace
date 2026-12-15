@@ -1,4 +1,4 @@
-"""train_ml.py with its default options must train exactly what the IP train.py trains.
+"""train_ml.py with its default options must train exactly what train.py trains.
 
 Both scripts run a few iterations on a tiny synthetic LA_WORK (random slices and
 features, nothing from the real data), on the CPU, with the same arguments and
@@ -38,31 +38,31 @@ def assert_same_run(a: Path, b: Path):
 
 
 @pytest.fixture(scope="module")
-def ip_runs(train_on_tiny_work, tmp_path_factory):
-    root = tmp_path_factory.mktemp("ip")
+def base_runs(train_on_tiny_work, tmp_path_factory):
+    root = tmp_path_factory.mktemp("base")
     return {m: train_on_tiny_work("train.py", ["--model", m, "--labels", "full", "--seed", "1"], root / m)
             for m in ("gate", "unet")}
 
 
 @pytest.mark.parametrize("model", ["gate", "unet"])
-def test_defaults_train_exactly_what_train_py_trains(train_on_tiny_work, ip_runs, tmp_path, model):
+def test_defaults_train_exactly_what_train_py_trains(train_on_tiny_work, base_runs, tmp_path, model):
     ml = train_on_tiny_work("train_ml.py", ["--model", model, "--labels", "full", "--seed", "1"], tmp_path / "ml")
-    assert_same_run(ip_runs[model], ml)
+    assert_same_run(base_runs[model], ml)
     if model == "gate":
         assert (ml / "gate_test.npz").exists()
 
 
-def test_the_comparison_notices_another_seed(train_on_tiny_work, ip_runs, tmp_path):
+def test_the_comparison_notices_another_seed(train_on_tiny_work, base_runs, tmp_path):
     other = train_on_tiny_work("train_ml.py", ["--model", "gate", "--labels", "full", "--seed", "2"], tmp_path / "s2")
     with pytest.raises(AssertionError):
-        assert_same_run(ip_runs["gate"], other)
+        assert_same_run(base_runs["gate"], other)
 
 
-def test_split_file_with_the_ip_lists_changes_nothing(tiny_work, train_on_tiny_work, tmp_path):
-    ip = json.loads((tiny_work / "prep" / "splits.json").read_text())
-    split_file = tmp_path / "ip_few.json"
-    # the IP "few" volumes in another order: the slice order comes from meta.csv, not from the list
-    split_file.write_text(json.dumps(dict(train=ip["few"][::-1], val=ip["val"], test=ip["test"])))
+def test_split_file_with_the_main_lists_changes_nothing(tiny_work, train_on_tiny_work, tmp_path):
+    splits = json.loads((tiny_work / "prep" / "splits.json").read_text())
+    split_file = tmp_path / "main_few.json"
+    # the main "few" volumes in another order: the slice order comes from meta.csv, not from the list
+    split_file.write_text(json.dumps(dict(train=splits["few"][::-1], val=splits["val"], test=splits["test"])))
     args = ["--model", "gate", "--labels", "few", "--seed", "0"]
     default = train_on_tiny_work("train_ml.py", args, tmp_path / "default")
     from_file = train_on_tiny_work("train_ml.py", args + ["--split-file", str(split_file)], tmp_path / "file")
@@ -71,7 +71,7 @@ def test_split_file_with_the_ip_lists_changes_nothing(tiny_work, train_on_tiny_w
 
 def test_split_file_with_unknown_volumes_is_refused(train_on_tiny_work, tmp_path):
     split_file = tmp_path / "typo.json"
-    split_file.write_text(json.dumps(dict(train=["T1", "T9"], val=["V1"], test=["S1"])))
+    split_file.write_text(json.dumps(dict(train=["T1", "T9"], val=["VAL1"], test=["S1"])))
     with pytest.raises(AssertionError, match=r"not in prep/meta.csv: \['T9'\]"):
         train_on_tiny_work("train_ml.py", ["--model", "gate", "--split-file", str(split_file)], tmp_path / "run")
 
@@ -83,7 +83,7 @@ def test_split_file_overlapping_test_is_refused(tmp_path):
         train_ml.read_splits(Namespace(split_file=str(split_file), labels="full"))
 
 
-def test_default_options_are_the_ip_ones():
+def test_default_options_are_the_base_ones():
     a = train_ml.parse(["--model", "gate", "--out", "x"])
     assert (a.split_file, a.loss, a.aug, a.fusion, a.width) == (None, "bce_dice", "none", "token", 128)
     assert train_ml.LOSSES["bce_dice"] is models.bce_dice_loss
@@ -92,8 +92,8 @@ def test_default_options_are_the_ip_ones():
     torch.manual_seed(0)
     head = train_ml.FUSIONS["token"](128)
     torch.manual_seed(0)
-    ip = models.FusionDecoder("gate", width=128)
-    assert all(torch.equal(p, q) for p, q in zip(head.state_dict().values(), ip.state_dict().values()))
+    base = models.FusionDecoder("gate", width=128)
+    assert all(torch.equal(p, q) for p, q in zip(head.state_dict().values(), base.state_dict().values()))
 
 
 def test_out_is_required():

@@ -1,7 +1,7 @@
 """Export the Beamer slides (slides/main.pdf) to slides/main.pptx.
 
-The submission asks for both .pdf and .pptx; every PDF page is rendered at
-high resolution and placed as a full-slide picture (16:9).
+Every PDF page is rendered at high resolution and placed as a full-slide
+picture (16:9).
 """
 import io
 import sys

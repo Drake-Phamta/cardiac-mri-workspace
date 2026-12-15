@@ -1,18 +1,18 @@
 """Train one configuration (one seed) for the Machine Learning course experiments.
 
-A copy of train.py (Image Processing project) with four more options. With
+A copy of train.py (the original training script) with four more options. With
 their defaults it trains exactly what train.py trains: same model, loss, data
 order, seeds and schedule (tests/test_train_ml.py checks it).
 
   --split-file  JSON with "train", "val" and "test" volume id lists. The run
                 trains on "train"; --labels then only picks the schedule
-                (full: 4000 iterations, few: 2000). Default: the IP split
+                (full: 4000 iterations, few: 2000). Default: the main split
                 (prep/splits.json, "train" or "few" by --labels).
-  --loss        a name in losses.LOSSES     (default bce_dice, the IP loss)
+  --loss        a name in losses.LOSSES     (default bce_dice, the base loss)
   --aug         a name in augment.AUGMENTS  (default none)
-  --fusion      a name in heads_ml.FUSIONS  (default token, the IP gate; --model gate only)
+  --fusion      a name in heads_ml.FUSIONS  (default token, the original gate; --model gate only)
 
---out is required, so these runs never land in LA_WORK/runs next to the IP runs.
+--out is required, so these runs never land in LA_WORK/runs next to the night-1 runs.
 
 Example:
   python code/train_ml.py --model gate --labels few --seed 0 --out work/runs_ml/gate_few_s0

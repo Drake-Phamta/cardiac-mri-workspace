@@ -81,14 +81,14 @@ def test_main_writes_every_table_on_tiny_runs(tiny_work, fake_run, tmp_path, mon
     for seed in (0, 1):
         fake_run(tmp_path / "runs" / f"gate_few_s{seed}", prob=sure, seed=seed)
         fake_run(tmp_path / "runs" / f"unet_few_s{seed}", prob=soft, model="unet", seed=seed)
-    fake_run(tmp_path / "runs" / "gate_w32_s0", prob=soft, width=32)                   # not the IP recipe
+    fake_run(tmp_path / "runs" / "gate_w32_s0", prob=soft, width=32)                   # not the base recipe
     out = tmp_path / "out"
     K.main([str(tmp_path / "runs"), "--out", str(out)])
     runs = pd.read_csv(out / "calibration_runs.csv")
-    assert sorted(runs.arm.unique()) == ["ip_gate_few", "ip_unet_few"] and len(runs) == 4
+    assert sorted(runs.arm.unique()) == ["main_gate_few", "main_unet_few"] and len(runs) == 4
     assert runs["T"].between(0.05, 20).all() and runs[["ece", "ece_ts", "brier", "brier_ts"]].stack().between(0, 1).all()
     # 'sure' puts 250 on 97 % of the voxels it calls atrium, 'soft' only 180: GateFuse is more overconfident here
-    assert (runs[runs.arm == "ip_gate_few"]["T"] > runs[runs.arm == "ip_unet_few"]["T"].max()).all()
+    assert (runs[runs.arm == "main_gate_few"]["T"] > runs[runs.arm == "main_unet_few"]["T"].max()).all()
     dis = pd.read_csv(out / "disagreement.csv")
     assert (dis.n_seeds == 2).all() and dis.disagreement.between(0, 1).all()
     for name in ("calibration_summary.csv", "calibration_volumes.csv", "calibration_tests.csv", "reliability.csv",
@@ -96,7 +96,7 @@ def test_main_writes_every_table_on_tiny_runs(tiny_work, fake_run, tmp_path, mon
         assert (out / name).exists(), name
     flags = pd.read_csv(out / "disagreement_auroc.csv")
     assert {"auroc", "auroc_lo", "auroc_hi", "auroc_n_boot"} <= set(flags.columns)
-    assert list(flags.arm) == ["ip_gate_few", "ip_unet_few", "all_arms_pooled"]               # one test volume per arm
+    assert list(flags.arm) == ["main_gate_few", "main_unet_few", "all_arms_pooled"]             # one test volume per arm
 
 
 def resampled_auroc(score, bad, unit, n_boot, seed):
@@ -154,17 +154,17 @@ def test_flagging_gives_the_ci_of_the_auroc_next_to_it():
     rng = np.random.default_rng(0)
     vols = [f"v{i:02d}" for i in range(20)]
     parts = []
-    for arm, n_bad in (("ip_gate_few", 6), ("ip_unet_few", 8), ("ip_gate_full", 0)):
+    for arm, n_bad in (("main_gate_few", 6), ("main_unet_few", 8), ("main_gate_full", 0)):
         mean_dice = np.where(np.arange(20) < n_bad, 0.70, 0.92) + rng.normal(0, 0.02, 20)
-        parts.append(pd.DataFrame(dict(arm=arm, split_set="ip", vol=vols, n_seeds=3, mean_dice=mean_dice,
+        parts.append(pd.DataFrame(dict(arm=arm, split_set="main", vol=vols, n_seeds=3, mean_dice=mean_dice,
                                        disagreement=(1 - mean_dice) * 0.5 + rng.normal(0, 0.05, 20))))
     dis = pd.concat(parts)
     flags = K.flagging(dis).set_index("arm")
-    assert list(flags.index) == ["ip_gate_few", "ip_gate_full", "ip_unet_few", "all_arms_pooled"]
-    for arm in ("ip_gate_few", "ip_unet_few", "all_arms_pooled"):
+    assert list(flags.index) == ["main_gate_few", "main_gate_full", "main_unet_few", "all_arms_pooled"]
+    for arm in ("main_gate_few", "main_unet_few", "all_arms_pooled"):
         f = flags.loc[arm]
         assert 0.5 < f.auroc_lo <= f.auroc <= f.auroc_hi <= 1 and 0 < f.auroc_n_boot <= K.S.N_BOOT
-    empty = flags.loc["ip_gate_full"]                                  # no volume below 0.85: no AUROC, no CI
+    empty = flags.loc["main_gate_full"]                                # no volume below 0.85: no AUROC, no CI
     assert empty[["auroc", "auroc_lo", "auroc_hi"]].isna().all() and empty.auroc_n_boot == 0
     pooled = flags.loc["all_arms_pooled"]
     assert pooled.n_vols == 60 and pooled.n_below_085 == 14

@@ -13,10 +13,10 @@ the volumes both have.
 The other analysis scripts import these. Run as a script, it answers the
 cross-validation question of the evaluation part: over the 80 out-of-fold
 volumes of the 5-fold runs (each tested exactly once), is the 95 % CI of
-GateFuse - U-Net away from 0, and how much narrower is it than on the 20 IP
+GateFuse - U-Net away from 0, and how much narrower is it than on the 20 main
 test volumes? Output in --out (default LA_WORK/analysis/stats_ml/):
 
-  comparisons.csv   GateFuse vs U-Net, IP test and CV, 8 and full labels, Dice and HD95
+  comparisons.csv   GateFuse vs U-Net, main test and CV, 8 and full labels, Dice and HD95
   cv_coverage.csv   out-of-fold volumes per CV arm and fold (80 when all folds are done)
   cv_folds.csv      mean Dice and HD95 of every model and fold (the 16 volumes that fold tests)
   ci_width.png      the CIs side by side
@@ -141,7 +141,7 @@ def with_arm(scores: pd.DataFrame, arm_of) -> pd.DataFrame:
 
 
 def is_default(r) -> bool:
-    """True for a run with the IP training recipe (loss, augmentation, gate, width)."""
+    """True for a run with the base training recipe (loss, augmentation, gate, width)."""
     return (r.loss == "bce_dice" and r.aug == "none" and r.fusion in ("token", "none")
             and (r.model == "unet" or r.width == 128))
 
@@ -155,11 +155,11 @@ def save_fig(fig, out: Path, name: str):
 
 # ---------------------------------------------------------------- CV question
 def cv_arm(r):
-    """ip_<model>_<labels> for the IP split, cv_<model>_<labels> for the fold runs, None otherwise."""
+    """main_<model>_<labels> for the main split, cv_<model>_<labels> for the fold runs, None otherwise."""
     if r.model not in ("gate", "unet") or not is_default(r):
         return None
-    if r.split_set == "ip":
-        return f"ip_{r.model}_{r.labels}"
+    if r.split_set == "main":
+        return f"main_{r.model}_{r.labels}"
     if r.split_set.startswith("fold"):
         return f"cv_{r.model}_{r.split_set.split('_')[1]}"          # fold3_few -> few
     return None
@@ -170,7 +170,7 @@ def cv_comparisons(scores: pd.DataFrame) -> pd.DataFrame:
     parts = []
     for metric, higher in (("dice", True), ("hd95", False)):
         table = per_volume(scores, metric)
-        for where in ("ip", "cv"):
+        for where in ("main", "cv"):
             pairs = [(f"{where}_gate_{lab}", f"{where}_unet_{lab}") for lab in ("few", "full")]
             res = compare(table, pairs, f"{where}_{metric}", higher_is_better=higher)
             parts.append(res.assign(metric=metric))
@@ -186,7 +186,7 @@ def cv_coverage(scores: pd.DataFrame) -> pd.DataFrame:
 
 
 def cv_folds(scores: pd.DataFrame) -> pd.DataFrame:
-    """Mean Dice and HD95 of each fold run set (IP recipe): one row per model and split_set (fold3_full, ...),
+    """Mean Dice and HD95 of each fold run set (base recipe): one row per model and split_set (fold3_full, ...),
     over the volumes that fold tests, one score per volume = the mean over seeds."""
     cols = ["model", "split_set", "n_vols", "n_seeds", "dice", "hd95", "n_train_vols", "iters"]
     scores = with_arm(scores, cv_arm)
@@ -206,7 +206,7 @@ def plot_ci_width(res: pd.DataFrame, out: Path):
     if res.empty:
         return
     fig, ax = plt.subplots(figsize=(6.0, 2.6))
-    names = {"ip": "IP test", "cv": "5-fold CV"}
+    names = {"main": "main test", "cv": "5-fold CV"}
     labels = []
     for i, r in enumerate(res.itertuples()):
         where, lab = r.family.split("_")[0], r.a.split("_")[-1]
@@ -225,7 +225,7 @@ def plot_ci_width(res: pd.DataFrame, out: Path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="GateFuse vs U-Net on the IP test set and over the CV folds")
+    ap = argparse.ArgumentParser(description="GateFuse vs U-Net on the main test set and over the CV folds")
     ap.add_argument("--scores", default=str(SCORES), help="per_case.csv of evaluate_ml.py")
     ap.add_argument("--pp", default="raw", help="post-processing variant to compare")
     ap.add_argument("--out", default=str(C.WORK / "analysis" / "stats_ml"))
@@ -236,7 +236,7 @@ def main(argv=None):
     cov = cv_coverage(scores)
     cov.to_csv(out / "cv_coverage.csv", index=False)
     if cov.empty:
-        print("no CV runs scored yet: only the IP test comparisons")
+        print("no CV runs scored yet: only the main test comparisons")
     else:
         print(cov.to_string(index=False))
     folds = cv_folds(scores)

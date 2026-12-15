@@ -1,5 +1,5 @@
 # Versions the Machine Learning course experiments ran with: Windows 11, Python 3.12.6, NVIDIA RTX 3050 Ti
-# Laptop GPU (4 GB). requirements.txt next to this file is the one of the Image Processing course (Apple M2 Pro).
+# Laptop GPU (4 GB). requirements.txt next to this file lists the versions the original model was built with (Apple M2 Pro).
 # Install torch and torchvision first, from the CUDA index (cu121 here), then the rest:
 #   python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu121
 #   python -m pip install -r requirements-ml.txt

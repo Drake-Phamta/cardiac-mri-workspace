@@ -68,12 +68,12 @@ def test_per_volume_averages_the_seeds(make_scores):
     assert S.per_volume(scores)["x"].tolist() == pytest.approx([0.801, 0.901])
 
 
-def test_main_compares_ip_test_and_cv(make_scores, tmp_path):
+def test_main_compares_main_test_and_cv(make_scores, tmp_path):
     rng = np.random.default_rng(3)
-    ip = rng.uniform(0.8, 0.9, 20)
+    main = rng.uniform(0.8, 0.9, 20)
     cv = rng.uniform(0.8, 0.9, 80)
-    parts = [make_scores(ip + 0.02 + rng.normal(0, 0.03, 20), model="gate"), make_scores(ip, model="unet"),
-             make_scores(ip + 0.1, model="gate", width=32)]                     # not the IP recipe: ignored
+    parts = [make_scores(main + 0.02 + rng.normal(0, 0.03, 20), model="gate"), make_scores(main, model="unet"),
+             make_scores(main + 0.1, model="gate", width=32)]                   # not the base recipe: ignored
     for k in range(5):
         vols = [f"cv{i:02d}" for i in range(16 * k, 16 * k + 16)]
         for model, shift in (("gate", 0.02), ("unet", 0.0)):
@@ -85,9 +85,9 @@ def test_main_compares_ip_test_and_cv(make_scores, tmp_path):
     S.main(["--scores", str(path), "--out", str(tmp_path / "out")])
     res = pd.read_csv(tmp_path / "out" / "comparisons.csv")
     dice = res[res.metric == "dice"].set_index("family")
-    assert dice.loc["ip_dice", "n_vols"] == 20 and dice.loc["cv_dice", "n_vols"] == 80
+    assert dice.loc["main_dice", "n_vols"] == 20 and dice.loc["cv_dice", "n_vols"] == 80
     assert res.n_vols.dtype.kind == "i"                       # the missing "full" comparisons leave no floats
-    assert dice.loc["cv_dice", "ci_width"] < dice.loc["ip_dice", "ci_width"]
+    assert dice.loc["cv_dice", "ci_width"] < dice.loc["main_dice", "ci_width"]
     assert (pd.read_csv(tmp_path / "out" / "cv_coverage.csv").n_vols == 16).all()
     folds = pd.read_csv(tmp_path / "out" / "cv_folds.csv")
     assert len(folds) == 10 and (folds.n_vols == 16).all() and folds.dice.between(0.8, 1.0).all()
@@ -103,8 +103,8 @@ def fold_scores(make_scores, seeds=(0,)):
             vols = [f"cv{i:02d}" for i in range(4 * k, 4 * k + 4)]
             parts.append(make_scores(base + shift + 0.01 * k, seeds=seeds, vols=vols, model=model, source="runs_ml",
                                      split_set=f"fold{k}_few"))
-    parts.append(make_scores(np.full(4, 0.5), model="gate", width=32, split_set="fold0_few"))      # not the IP recipe
-    parts.append(make_scores(np.full(20, 0.9), model="gate"))                                # the IP split: no fold
+    parts.append(make_scores(np.full(4, 0.5), model="gate", width=32, split_set="fold0_few"))      # not the base recipe
+    parts.append(make_scores(np.full(20, 0.9), model="gate"))                                # the main split: no fold
     return pd.concat(parts, ignore_index=True)
 
 

@@ -1,18 +1,18 @@
 """Learning curve: how Dice and HD95 change with n, the number of labelled training volumes.
 
-Points, for GateFuse and U-Net with the IP recipe, 3 seeds each (test set,
+Points, for GateFuse and U-Net with the base recipe, 3 seeds each (test set,
 threshold 0.5, no post-processing; one score per volume = the mean over seeds):
-  n = 4, 16, 36   runs_ml/lc_n<n>_<model>_s<seed>, the first n volumes of the IP train list
-  n = 8, 72       night-1 runs/<model>_few_s<seed> and <model>_full_s<seed> (the IP few and full sets)
-n = 4 and 8 train for 2000 iterations, n >= 16 for 4000 (the IP schedules).
+  n = 4, 16, 36   runs_ml/lc_n<n>_<model>_s<seed>, the first n volumes of the main train list
+  n = 8, 72       night-1 runs/<model>_few_s<seed> and <model>_full_s<seed> (the main few and full sets)
+n = 4 and 8 train for 2000 iterations, n >= 16 for 4000 (the base schedules).
 
   points     mean Dice and HD95 per (model, n) with a 95 % bootstrap band (resampling test volumes)
   gap        GateFuse - U-Net per n: bootstrap CI, Wilcoxon, Holm over the 5 values of n
   fit        Dice(n) = a - b * n^(-c) per model, refitted on 1000 bootstrap resamples of the
              test volumes; crossover n* = the smallest n where the fitted gap drops below 0.005
-  draws      two other random sets of 8 volumes (seed 0) next to the IP set: how much an
+  draws      two other random sets of 8 volumes (seed 0) next to the main set: how much an
              8-volume result depends on which volumes were labelled, beside the seed spread
-  schedule   the IP 8-volume set again with the 4000-iteration schedule (lc_n8long_*),
+  schedule   the main 8-volume set again with the 4000-iteration schedule (lc_n8long_*),
              reported apart from the curve: how much of the step from 8 to 16 is the schedule?
 
 Output in --out (default LA_WORK/analysis/learning_curve/):
@@ -52,7 +52,7 @@ def lc_arm(r):
         return f"{r.model}_{r.split_set}"
     if r.n_train_vols == 8 and r.labels == "full":          # 8 volumes, 4000-iteration schedule
         return f"{r.model}_n8long"
-    if r.split_set == "ip" or re.fullmatch(r"n\d+", r.split_set):
+    if r.split_set == "main" or re.fullmatch(r"n\d+", r.split_set):
         return f"{r.model}_n{r.n_train_vols}"
     return None
 
@@ -141,11 +141,11 @@ def gaps(dice, hd95):
 
 
 def draws(scores):
-    """Seed-0 results of the IP 8-volume set and the two random draws."""
+    """Seed-0 results of the main 8-volume set and the two random draws."""
     seed0 = scores[scores.seed == 0]
     rows = []
     for model in MODELS:
-        for name, a in (("n8 (IP few)", arm(model, 8)), ("n8_draw1", f"{model}_n8_draw1"),
+        for name, a in (("n8 (main few)", arm(model, 8)), ("n8_draw1", f"{model}_n8_draw1"),
                         ("n8_draw2", f"{model}_n8_draw2")):
             d = seed0[seed0.arm == a]
             if len(d):
@@ -163,7 +163,7 @@ def draws(scores):
 
 
 def schedule(dice):
-    """4000 vs 2000 iterations on the IP 8-volume set, and the model gap under each schedule."""
+    """4000 vs 2000 iterations on the main 8-volume set, and the model gap under each schedule."""
     longer = S.compare(dice, [(f"{m}_n8long", arm(m, 8)) for m in MODELS], "long_minus_short")
     gap = S.compare(dice, [("gate_n8long", "unet_n8long"), (arm("gate", 8), arm("unet", 8))], "gap_by_schedule")
     return S.concat([longer, gap])

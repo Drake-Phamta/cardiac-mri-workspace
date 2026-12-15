@@ -61,9 +61,9 @@ def main():
     m = all_metrics(mask, gt)
 
     frames = []
-    title = text_card(["GateFuse-LA", "Phân đoạn tâm nhĩ trái trên ảnh LGE-MRI thật",
+    title = text_card(["GateFuse-LA", "Left atrium segmentation on real LGE-MRI",
                        f"$ python code/demo.py --h5 samples/{h5.name}",
-                       "DINOv3 + MRI-CORE (đông cứng) -> cổng học được -> decoder -> hậu xử lý hình thái"],
+                       "DINOv3 + MRI-CORE (frozen) -> learned gate -> decoder -> morphological post-processing"],
                       [34, 20, 15, 13])
     frames += [title] * (FPS * 4)
 
@@ -73,20 +73,20 @@ def main():
         fig, axes = plt.subplots(1, 4, figsize=(W / 100, H / 100), dpi=100)
         g = upsample_crop(gate[z], top, left, h, w)
         axes[0].imshow(img[:, :, z], cmap="gray")
-        axes[0].set_title("1. Ảnh LGE-MRI", fontsize=12)
+        axes[0].set_title("1. LGE-MRI image", fontsize=12)
         axes[1].imshow(g, cmap="coolwarm", vmin=0, vmax=1)
-        axes[1].set_title("2. Cổng g\n(đỏ: DINOv3, xanh: MRI-CORE)", fontsize=12)
+        axes[1].set_title("2. Gate g\n(red: DINOv3, blue: MRI-CORE)", fontsize=12)
         axes[2].imshow(prob[z], cmap="magma", vmin=0, vmax=1)
-        axes[2].set_title("3. Xác suất tâm nhĩ", fontsize=12)
+        axes[2].set_title("3. Atrium probability", fontsize=12)
         axes[3].imshow(img[:, :, z], cmap="gray")
         if gt[z].any():
             axes[3].contour(gt[z], levels=[0.5], colors=["#e34948"], linewidths=1.2)
         if mask[z].any():
             axes[3].contour(mask[z], levels=[0.5], colors=["#1baf7a"], linewidths=1.6)
-        axes[3].set_title("4. Kết quả (xanh) vs nhãn (đỏ)", fontsize=12)
+        axes[3].set_title("4. Result (green) vs label (red)", fontsize=12)
         for ax in axes:
             ax.axis("off")
-        fig.suptitle(f"Ca test {h5.stem.split('_')[1]} - lát {z}/{depth - 1}", fontsize=14)
+        fig.suptitle(f"Test case {h5.stem.split('_')[1]} - slice {z}/{depth - 1}", fontsize=14)
         fig.tight_layout()
         frames += [canvas_to_frame(fig)] * 2          # 4 slices per second
 
@@ -97,10 +97,10 @@ def main():
         ax = fig.add_axes([0.01, 0.2, 0.98, 0.6])
         ax.imshow(im)
         ax.axis("off")
-        fig.text(0.5, 0.88, "7 bước của pipeline trên một lát", ha="center", fontsize=20, color="#C8102E")
+        fig.text(0.5, 0.88, "The 7 pipeline steps on one slice", ha="center", fontsize=20, color="#C8102E")
         frames += [canvas_to_frame(fig)] * (FPS * 5)
 
-    end = text_card(["Kết quả trên khối này",
+    end = text_card(["Result on this volume",
                      f"Dice {m['dice']:.3f}   Jaccard {m['jaccard']:.3f}   HD95 {m['hd95']:.2f} vx   ASD {m['asd']:.2f} vx"],
                     [30, 18])
     frames += [end] * (FPS * 4)

@@ -4,7 +4,7 @@ Works for the night-1 runs (LA_WORK/runs/<model>_<labels>_s<seed>, trained by
 train.py) and the train_ml.py runs (LA_WORK/runs_ml/<name>). Every run is scored
 on the val and test volumes of its own split (the volumes in pred_val.npz and
 pred_test.npz), with the metrics of metrics.py after each post-processing
-variant of postprocess.py, exactly as evaluate.py does for the IP report.
+variant of postprocess.py, exactly as evaluate.py does for the original model.
 
 Output in --out (default LA_WORK/analysis/evaluate_ml/):
   per_case.csv     one row per (run, split, post-processing, volume):
@@ -15,7 +15,7 @@ Output in --out (default LA_WORK/analysis/evaluate_ml/):
   per_run/         the rows of each run, kept so that the next call only
                    scores runs that are new (use --fresh to score all again)
 
-split_set is "ip" for the IP split (prep/splits.json) or the name of the
+split_set is "main" for the main split (prep/splits.json) or the name of the
 --split-file (n4, n8_draw1, fold0_full, ...). A run that is still training
 (no summary.json yet) is skipped and named.
 
@@ -47,13 +47,13 @@ def describe_run(run_dir: Path) -> dict:
     info = dict(run=run_dir.name, source=run_dir.parent.name)
     if run_dir.name == "classical":
         return dict(info, model="classical", labels="none", fusion="none", width=0, unet_base=0, loss="none",
-                    aug="none", split_set="ip", n_train_vols=0, iters=0, seed=0)
+                    aug="none", split_set="main", n_train_vols=0, iters=0, seed=0)
     cfg = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
     split_file = cfg.get("split_file")
     return dict(info, model=cfg["model"], labels=cfg["labels"],
                 fusion=cfg.get("fusion", "token") if cfg["model"] == "gate" else "none",
                 width=cfg["width"], unet_base=cfg["unet_base"], loss=cfg.get("loss", "bce_dice"),
-                aug=cfg.get("aug", "none"), split_set=Path(split_file).stem if split_file else "ip",
+                aug=cfg.get("aug", "none"), split_set=Path(split_file).stem if split_file else "main",
                 n_train_vols=cfg["n_train_vols"], iters=cfg["iters"], seed=cfg["seed"])
 
 

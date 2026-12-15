@@ -1,4 +1,4 @@
-"""Step 1 - data preparation (chapter 2-3).
+"""Step 1 - data preparation.
 
 Reads the 100 LGE-MRI volumes of the 2018 Left Atrium Segmentation Challenge
 (UA-MT h5 copy: image + label, already cropped around the atrium), cuts them

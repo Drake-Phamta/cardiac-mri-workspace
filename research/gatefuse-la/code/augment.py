@@ -4,7 +4,7 @@ Every entry takes one training batch (the dict of CPU tensors that
 train_ml.Batches yields: "x" image, "y" mask, and/or encoder features) and a
 torch.Generator on the training device, and returns the batch to train on.
 
-  none  no augmentation (the IP setting)
+  none  no augmentation (the base setting)
   on    for each slice, on the training device: a horizontal and a vertical flip
         (each with probability 0.5), a rotation by up to MAX_DEGREES and a
         change of contrast (x SCALE) and brightness (+ SHIFT). The image and its
