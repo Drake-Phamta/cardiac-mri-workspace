@@ -1,14 +1,23 @@
 # Cardiac MRI Workspace
 
-App Android giúp người nghiên cứu **xem và rà soát kết quả phân vùng nhĩ trái (left atrium) trên ảnh MRI tim 3D**.
-Người dùng là sinh viên, người nghiên cứu ảnh y tế: họ mở từng case, lướt từng lát MRI với mask dự đoán chồng lên,
-so với ground truth, xem chỗ mô hình sai, xem mô hình 3D của nhĩ trái, so sánh các thí nghiệm (UNet và DINOv2,
-25/50/100 % dữ liệu train, có hoặc không hậu xử lý), sửa mask bằng bút và ghi lại nhận xét (finding).
+Đồ án nhóm của lớp E23TTNT01, PTIT, năm 2026. Dự án có hai phần, dùng chung bộ dữ liệu MRI tim LASC 2018:
+
+- **App Android** (môn Phát triển ứng dụng cho các thiết bị di động) giúp người nghiên cứu **xem và rà soát kết quả
+  phân vùng nhĩ trái (left atrium) trên ảnh MRI tim 3D**. Người dùng là sinh viên, người nghiên cứu ảnh y tế: họ mở
+  từng case, lướt từng lát MRI với mask dự đoán chồng lên, so với ground truth, xem chỗ mô hình sai, xem mô hình 3D
+  của nhĩ trái, so sánh các thí nghiệm (UNet và DINOv2, 25/50/100 % dữ liệu train, có hoặc không hậu xử lý), sửa mask
+  bằng bút và ghi lại nhận xét (finding).
+- **GateFuse-LA** (môn Học máy): nghiên cứu ảnh hưởng của lượng dữ liệu có nhãn lên các mô hình phân vùng nhĩ trái.
+  Code, kế hoạch chạy và bảng kết quả nằm ở [research/gatefuse-la/](research/gatefuse-la/), kèm README tiếng Anh.
 
 Dữ liệu là bộ LASC 2018 (154 ảnh MRI LGE 3D, đã ẩn danh). Kết quả mô hình được **tính sẵn** trên máy có GPU; điện
 thoại không train và không chạy mô hình.
 
-Đồ án môn Phát triển ứng dụng cho các thiết bị di động và môn Học máy. Tài liệu chính:
+Nhánh `main` là bản cuối: phần app trùng với gói mã nguồn đã nộp ngày 12/12/2026, `research/gatefuse-la` trùng với
+gói code học máy đã nộp ngày 15/12/2026. Tag `app-submission-2026-12-12` và `ml-submission-2026-12-15` đánh dấu hai
+bản nộp.
+
+Tài liệu chính của app:
 
 | Tài liệu | Nội dung |
 |---|---|
@@ -49,7 +58,8 @@ và chế độ fixture của app dùng dữ liệu giả sinh từ chính hợp
 |---|---|
 | `mobile/` | App Expo / React Native. `src/api` (gọi API, 7 trạng thái màn hình, cache, tải byte có kiểm checksum), `src/lib` (toán zoom/pan, mask, SHA-256), `src/components`, `src/navigation`, `src/screens/` (mỗi người một thư mục); `test/` là test logic và render |
 | `backend/` | API FastAPI + SQLite, nhập dữ liệu (Contract 1), dựng lưới 3D (`backend/mesh`) |
-| `ml/` | Train, dự đoán, chấm điểm, hậu xử lý, xuất gói Contract 2; `ml/records/` giữ bản ghi chọn hậu xử lý và số tổng hợp |
+| `ml/` | Pipeline ML của app: train, dự đoán, chấm điểm, hậu xử lý, xuất gói Contract 2; `ml/records/` giữ bản ghi chọn hậu xử lý và số tổng hợp |
+| `research/` | Nghiên cứu GateFuse-LA của môn Học máy: code, kế hoạch chạy, bảng kết quả. Tách riêng, app không dùng |
 | `contracts/` | Hợp đồng API (`contracts/api/contract.json`) và hai hợp đồng nhập liệu, kèm bộ kiểm |
 | `data/` | Manifest của bộ dữ liệu và phép chia train/validation/holdout, báo cáo kiểm dữ liệu (không có ảnh) |
 | `tests/` | Fixture hình học chuẩn dùng chung cho backend và CI |
@@ -97,14 +107,8 @@ powershell -ExecutionPolicy Bypass -File mobile\scripts\build-release.ps1 -Mode 
 ## Chạy test
 
 Tất cả chạy từ thư mục gốc repo, không cần điện thoại hay GPU. Số trong ngoặc là kết quả lần chạy gần nhất.
-Với bản giải nén từ tệp zip (không có lịch sử git), hãy chạy một lần lệnh tạo repo ở đầu khối lệnh bên dưới, vì vài
-test của backend và ML kiểm các ràng buộc gắn với git: không ghi dữ liệu dẫn xuất từ ảnh bệnh nhân vào trong repo, bản
-ghi phải là tệp đã commit, và mỗi lượt chạy ghi lại commit của mã.
 
 ```powershell
-# chỉ với bản giải nén từ tệp zip: tạo repo git và commit một lần
-git init -q; git add -A; git -c user.name=nhom1 -c user.email=nhom1@example.com commit -qm "ban nop"
-
 # mobile: test logic (454 test, tự sinh bundle fixture bằng Python; các test cần fast-png bị bỏ qua nếu chưa chạy
 # npm ci) và render smoke (521 kiểm, cần npm ci)
 node --test mobile/test/*.test.mjs
@@ -142,9 +146,12 @@ kiểm checksum của đặc tả, và chặn commit ảnh y tế, checkpoint, s
 Mỗi người giải thích được mã trong thư mục của mình: file `.js` vẽ màn hình, file `.mjs` cạnh nó quyết định (test
 bằng `node --test`), và README ngắn trong thư mục nói file nào làm gì. Phần kiêm nhiệm ghi trong ngoặc.
 
-## Trạng thái của bản nộp
+## Trạng thái
 
-Đây là bản mã nguồn cuối của nhóm; mã của app trùng với bản APK nhóm đã dùng để demo trên điện thoại.
+Dự án đã kết thúc: app nộp ngày 12/12/2026 và bảo vệ vấn đáp ngày 14/12; báo cáo và code học máy nộp ngày 15/12/2026.
+Nhánh làm việc của từng người đã được gộp vào `main`, nên lịch sử commit giữ đủ phần việc của mỗi người.
+
+**App.** Mã của app trùng với bản APK nhóm đã dùng để demo trên điện thoại.
 
 Có: app chạy hai chế độ fixture và live với đủ tám màn hình SCR-01 tới SCR-08; backend phục vụ đủ 29 endpoint của
 hợp đồng API bản 1.2.0; hình 3D có điểm lỗi theo từng vùng và nối về đúng lát 2D. Các bộ test tự động ở trên đều đạt
@@ -152,3 +159,6 @@ trên bản này, và app đã chạy thử trên điện thoại Galaxy A17 v�
 
 Chưa có: họ UNet chưa được huấn luyện trong quy trình sản phẩm nên chưa so sánh UNet với DINOv2 trên dữ liệu thật;
 app chưa hiện số đo theo milimét; app chỉ dùng được qua cáp USB. Chi tiết ở báo cáo của nhóm (Chương 5 và Kết luận).
+
+**GateFuse-LA.** Câu hỏi nghiên cứu, cách chạy lại và kết quả của từng phần:
+[research/gatefuse-la/README.md](research/gatefuse-la/README.md).
